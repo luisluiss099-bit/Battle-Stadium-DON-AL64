@@ -80,17 +80,27 @@ public:
                 for(unsigned j=0;j<num*2;++j)micro[addr+j]=word(i+4+4*j);
                 i+=num*8;break;
             }
-            case 0x6c:case 0x7c:{ // V4-32, skip cycles and write masks; filling unsupported.
+            case 0x60:case 0x61:case 0x62:case 0x64:case 0x65:case 0x66:
+            case 0x68:case 0x69:case 0x6a:case 0x6c:case 0x6d:case 0x6e:case 0x6f:
+            case 0x70:case 0x71:case 0x72:case 0x74:case 0x75:case 0x76:
+            case 0x78:case 0x79:case 0x7a:case 0x7c:case 0x7d:case 0x7e:case 0x7f:{
+                // Scalar/vector formats in normal skip mode. V3's fourth lane is
+                // hardware-indeterminate: bounded lookahead models the next source element.
+                const unsigned type=(w>>24)&15,lanes=(type>>2)+1,bytes=type==15?2:4>>(type&3),stride=type==15?2:lanes*bytes;
                 unsigned num=(w>>16)&255;if(!num)num=256;
                 unsigned cl=v.cycle&255,wl=(v.cycle>>8)&255;if(!wl)wl=256;
-                if(!cl||wl>cl||v.mode||num*16>n-i-4)throw std::out_of_range("VIF V4-32 cycle/mode or bounds: "+std::to_string(v.cycle));
+                const unsigned payload=(num*stride+3)&~3u;
+                if(!cl||wl>cl||v.mode||payload>n-i-4)throw std::out_of_range("VIF UNPACK cycle/mode or bounds: "+std::to_string(v.cycle)+" type="+std::to_string(type));
                 unsigned addr=(imm&1023)+((ch&&(imm&0x8000))?v.tops:0);
+                auto element=[&](std::size_t off){std::uint32_t u=0;if(off+bytes>n)return u;for(unsigned b=0;b<bytes;++b)u|=std::uint32_t(src[off+b])<<(8*b);if(bytes<4&&!(imm&0x4000)){unsigned bits=bytes*8;if(u&(1u<<(bits-1)))u|=~((1u<<bits)-1);}return u;};
                 for(unsigned j=0;j<num;++j){
                     const unsigned cycle=std::min(j%wl,3u);auto& dst=data[(addr+(j/wl)*cl+j%wl)&(cap-1)];
+                    const std::size_t off=i+4+j*stride;
                     for(unsigned k=0;k<4;++k){const unsigned select=(w&0x10000000u)?(v.mask>>(cycle*8+k*2))&3:0;
-                        if(select==0)dst[k]=word(i+4+j*16+k*4);else if(select==1)dst[k]=v.row[k];else if(select==2)dst[k]=v.col[cycle];}
+                        if(select==0){if(type==15){unsigned u=unsigned(src[off])|(unsigned(src[off+1])<<8);dst[k]=k==3?(u&0x8000?128:0):((u>>(5*k))&31)<<3;}else dst[k]=element(off+(lanes==1?0:lanes==2?k%2:k)*bytes);}
+                        else if(select==1)dst[k]=v.row[k];else if(select==2)dst[k]=v.col[cycle];}
                 }
-                i+=num*16;break;
+                i+=payload;break;
             }
             case 0x14:case 0x15:{
                 if(!ch)throw std::out_of_range("VU0 micro execution unsupported");

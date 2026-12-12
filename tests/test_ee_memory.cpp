@@ -186,6 +186,19 @@ int main(){
     put(vpacket,44,0x20000000);put(vpacket,48,0xe4);put(vpacket,52,0x7c0103ff);for(unsigned j=0;j<4;++j)put(vpacket,56+j*4,300+j);
     vg.stream(0x10005000,vpacket.data(),vpacket.size(),nullptr);
     require(vg.vu_data(1,1023,0)==300&&vg.vu_data(1,1023,1)==101&&vg.vu_data(1,1023,2)==200&&vg.vu_data(1,1023,3)==4,"VU mask sources");
+    // V3-32 consumes exactly 12 bytes/vector; W may look ahead without consuming a command.
+    vpacket.assign(36,0);put(vpacket,0,0x01000102);put(vpacket,4,0x68020010);
+    for(unsigned j=0;j<6;++j)put(vpacket,8+j*4,10+j);put(vpacket,32,0x01000101);
+    vg.stream(0x10005000,vpacket.data(),vpacket.size(),nullptr);
+    require(vg.vu_data(1,16,0)==10&&vg.vu_data(1,16,2)==12&&vg.vu_data(1,16,3)==13&&vg.vu_data(1,18,0)==13&&vg.vu_data(1,18,2)==15&&vg.read(0x10003c40)==0x101,"V3-32 stride/lookahead");
+    // Signed V4-8 and unsigned V2-16, scalar replication, 5-bit expansion.
+    vpacket.assign(32,0);put(vpacket,0,0x6e010020);put(vpacket,4,0x807fff01);put(vpacket,8,0x65014021);put(vpacket,12,0x8000ffff);
+    put(vpacket,16,0x61010022);put(vpacket,20,0x0000ffff);put(vpacket,24,0x6f010023);put(vpacket,28,0xffff);
+    vg.stream(0x10005000,vpacket.data(),vpacket.size(),nullptr);
+    require(vg.vu_data(1,32,0)==1&&vg.vu_data(1,32,1)==0xffffffffu&&vg.vu_data(1,32,3)==0xffffff80u,"signed V4-8");
+    require(vg.vu_data(1,33,0)==65535&&vg.vu_data(1,33,1)==32768&&vg.vu_data(1,33,2)==65535&&vg.vu_data(1,33,3)==32768,"unsigned V2-16");
+    require(vg.vu_data(1,34,0)==0xffffffffu&&vg.vu_data(1,34,3)==0xffffffffu,"scalar replication");
+    require(vg.vu_data(1,35,0)==248&&vg.vu_data(1,35,3)==128,"V4-5 expansion");
     // Uploaded VU1 program: TOP, load, immediate multiply, branch, E delay-slot stores.
     EeGraphicsControl vm;std::vector<std::uint8_t> prog(4+8*8+4);
     put(prog,0,0x4a080000);
