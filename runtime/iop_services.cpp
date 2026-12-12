@@ -195,7 +195,7 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
             }catch(const std::exception& e){last_error_=e.what();return {};}
         }else if(dynamic){
             auto machine=*machine_;auto ram=ram_;
-            auto bytes=machine.invoke(server,fno,data,send,n,ram,last_error_);if(!bytes)return {};
+            auto bytes=machine.invoke(server,fno,data,send,n,ram,last_error_);if(!bytes){last_error_+=" server="+std::to_string(server)+" fno="+std::to_string(fno)+" send="+std::to_string(send)+" recv="+std::to_string(n);return {};}
             result=std::move(*bytes);machine_=std::move(machine);ram_=std::move(ram);
         }else return {};
         if(n)ee.write(recv,result.data(),n);
