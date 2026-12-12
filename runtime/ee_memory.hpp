@@ -43,6 +43,29 @@ class EeMemory {
         if (addr > ram_.size() || len > ram_.size() - addr)
             throw std::out_of_range("EE address outside physical RAM");
     }
+    // SPR_TO source chain: RAM tags/payload, no ASR stack or tag forwarding.
+    void spr_to_chain(std::uint32_t control){
+        using U=std::uint32_t;constexpr U base=0x1000d400u;
+        if((control&0x70)||dmac_.read(base+0x20))throw std::out_of_range("unsupported SPR_TO chain state");
+        U cursor=physical(dmac_.read(base+0x30)),sadr=dmac_.read(base+0x80)&0x3fffu,madr=0,tag=0;bool end=false;
+        if(sadr&15)throw std::out_of_range("SPR_TO SADR alignment");
+        auto dest=scratch_;std::size_t total=0;
+        for(unsigned i=0;i<16384;++i){
+            if(cursor&15)throw std::out_of_range("SPR_TO tag alignment");check(cursor,16);
+            tag=read32(cursor);U raw=read32(cursor+4),id=(tag>>28)&7,bytes=(tag&65535)*16,next=cursor+16;
+            if(raw&0x80000000u)throw std::out_of_range("SPR_TO scratch source unsupported");
+            U target=physical(raw);madr=(id==0||id==3)?target:next;
+            if((madr&15)||id==4||id==5||id==6)throw std::out_of_range("unsupported SPR_TO tag");
+            check(madr,bytes);if(bytes>8*1024*1024-total)throw std::out_of_range("SPR_TO chain budget");total+=bytes;
+            for(U off=0;off<bytes;++off)dest[(sadr+off)&0x3fff]=ram_[madr+off];
+            sadr=(sadr+bytes)&0x3fff;madr+=bytes;
+            switch(id){case 0:cursor=next;end=true;break;case 1:cursor=madr;break;case 2:cursor=target;break;case 3:cursor=next;break;case 7:cursor=madr;end=true;break;default:throw std::out_of_range("SPR_TO tag ID");}
+            if((control&0x80)&&(tag>>31))end=true;
+            if(end)break;
+        }
+        if(!end)throw std::out_of_range("unterminated SPR_TO chain");
+        scratch_=dest;dmac_.complete_spr_chain(control,tag,cursor,madr,sadr);
+    }
     // IPU channel 3 drains decoded quadwords to RAM or wrapping scratchpad.
     void pump_ipu_from(){
         using U=std::uint32_t;constexpr U base=0x1000b000u;
@@ -170,6 +193,7 @@ public:
             if(addr==0x1000b400u&&(value&0x100)){start_ipu(value);return;}
             if(addr==0x1000f590u){dmac_.write(addr,value);pump_ipu();pump_ipu_from();return;}
             if((addr==0x1000d000u||addr==0x1000d400u)&&(value&0x100)){
+                if(addr==0x1000d400u&&(value&0xff7eu)==0x104u){spr_to_chain(value);return;}
                 if(value!=0x100u&&value!=0x101u)throw std::out_of_range("unsupported SPR DMA mode");
                 const auto madr=dmac_.read(addr+0x10),sadr=dmac_.read(addr+0x80)&0x3fffu,n=dmac_.read(addr+0x20)*16;
                 auto p=physical(madr);if((madr&15)||(sadr&15))throw std::out_of_range("unaligned SPR DMA");check(p,n);

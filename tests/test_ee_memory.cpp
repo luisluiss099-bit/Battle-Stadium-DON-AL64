@@ -162,6 +162,16 @@ int main(){
     require(image.memory.read32(0x8000)==0xdeadbeef&&image.memory.read32(0x8010)==0x01234567&&image.memory.read32(0x1000d020)==0&&(image.memory.read32(0x1000e010)&256),"SPR DMA from scratchpad");
     write32(0x1000d410,0x8000);write32(0x1000d480,0x100);write32(0x1000d420,2);write32(0x1000d400,0x100);
     require(image.memory.read32(0x70000100)==0xdeadbeef&&image.memory.read32(0x70000110)==0x01234567&&(image.memory.read32(0x1000e010)&512),"SPR DMA to scratchpad");
+    // SPR_TO source chain with REF followed by inline END; payload wraps SADR.
+    write32(0x4200,0x30000001);write32(0x4204,0x8000);
+    write32(0x4210,0x70000001);write32(0x4214,0);write32(0x4220,0x12345678);
+    write32(0x1000e010,512);write32(0x1000d430,0x4200);write32(0x1000d480,0x3ff0);write32(0x1000d400,0x105);
+    require(image.memory.read32(0x70003ff0)==0xdeadbeef&&image.memory.read32(0x70000000)==0x12345678,"SPR_TO chain copies real payload");
+    require(image.memory.read32(0x1000d430)==0x4230&&image.memory.read32(0x1000d410)==0x4230&&image.memory.read32(0x1000d480)==0x10&&image.memory.read32(0x1000d400)==0x70000005&&(image.memory.read32(0x1000e010)&512),"SPR_TO chain completion");
+    // Invalid second tag cannot partially overwrite the destination.
+    write32(0x4210,0x50000000);write32(0x1000d430,0x4200);write32(0x1000d480,0x100);write32(0x70000100,0xabcdef01);
+    rejected([&]{write32(0x1000d400,0x105);});require(image.memory.read32(0x70000100)==0xabcdef01,"SPR_TO rollback");
+
     // VIF V4-32 skipping, wrapping and microprogram upload, transactional on error.
     EeGraphicsControl vg;std::vector<std::uint8_t> vpacket(40);put(vpacket,0,0x01000102);put(vpacket,4,0x6c0203ff);
     for(unsigned j=0;j<8;++j)put(vpacket,8+j*4,j+1);

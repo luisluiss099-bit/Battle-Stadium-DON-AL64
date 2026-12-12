@@ -244,3 +244,7 @@ Implemented multi-macroblock RAW8 to RGB32/RGB16 conversion with fixed-point col
 ### MPEG inline shift decoding
 
 Allow the unused rs field of immediate arithmetic shifts to be ignored, including 0x00ff00ff (DSRA32 to r0) encountered by the original RAW16 packer. No PC-specific bypass. Regression checks the original word and a nonzero destination arithmetic shift. All 15 CTest and five Python checks passed locally. Original-disc continuation remains to be verified.
+
+### SPR_TO source chains
+
+Support channel 9 CHCR 0x105 with RAM source-chain tags REFE/CNT/NEXT/REF/END, bounded payload copies into wrapping scratchpad, completion register updates and IRQ status. Unsupported stack/stall/tag-forwarding modes stop explicitly. Regression verifies REF + inline END, 16 KiB destination wrap, final registers and invalid-chain rollback. All 15 native CTest suites and five Python checks passed locally. Original-disc continuation after the previous 0x106d90 stop remains to be verified. This is not a playable release. No external code or game data added. Hardware reference: https://psi-rockin.github.io/ps2tek/ .

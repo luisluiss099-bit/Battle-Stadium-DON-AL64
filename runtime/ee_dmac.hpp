@@ -48,6 +48,9 @@ public:
         auto& c=channels_.at(ch);c[0]=(control&0x0000ffffu&~0x100u)|(tag&0xffff0000u);
         c[1]=madr;c[2]=0;c[3]=next;global_[1]|=1u<<ch;
     }
+    void complete_spr_chain(U control,U tag,U next,U madr,U sadr){
+        complete_source_chain(9,control,tag,next,madr);channels_[9][8]=sadr;
+    }
     void complete_spr(unsigned channel,U control,U bytes){
         auto& c=channels_.at(channel);c[0]=control&~0x100u;c[1]+=bytes;c[2]=0;c[8]=(c[8]+bytes)&0x3fffu;global_[1]|=1u<<channel;
     }
