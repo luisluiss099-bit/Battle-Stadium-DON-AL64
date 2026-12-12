@@ -64,3 +64,7 @@ Virtual console configuration (Japanese, 4:3, UTC+09:00 by default), integer mul
 ## v0.0.18
 
 Partial VIF/GIF configuration, DMA register model, unaligned EE memory operations and SIF register/handler plumbing. Original ELF reaches the IOP-ready polling loop at 8,222,761 steps. No IOP execution, DMA transfer engine, VU execution or GS rendering yet. Diagnostic only.
+
+## Current development milestone (not a playable release)
+
+Native HLE SIF command/RPC transport, ISO9660/ROMDIR reading, bounded IOP heap and CDVD initialization, validated reboot image handling, DMA interrupt callbacks, GS CRT/VBLANK, and a restricted software GS sprite rasterizer with normal GIF DMA. The original ISO reaches 12,657,043 reference steps, including the first GS clear packet, then stops at an unimplemented SIF RPC bind. This is a host test, not Android gameplay. Original IOP modules are inspected, not executed; disc search/sector reads are not yet exposed to guest RPC. Textures, VU programs, general triangles, audio, input and full static recompilation remain absent. No original game files are included. Technical descriptions: https://psi-rockin.github.io/ps2tek/ and https://ps2dev.github.io/ps2sdk/sifcmd-common_8h_source.html .

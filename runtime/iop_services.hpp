@@ -1,0 +1,34 @@
+#pragma once
+#include "ee_memory.hpp"
+#include "iso_disc.hpp"
+#include <memory>
+#include <map>
+namespace al64 {
+// Native HLE endpoint for a bounded subset of the SIF command protocol.
+// No original IOP instructions or BIOS are executed by this class.
+class IopServices {
+    using U=std::uint32_t;
+    static constexpr U mailbox=0x1000, heap_start=0x10000, heap_end=0x200000;
+    std::vector<std::uint8_t> ram_=std::vector<std::uint8_t>(heap_end,0);
+    std::shared_ptr<const IsoDisc> disc_;
+    U ee_receive_=0, last_dma_=0,reboot_ticks_=0;
+    bool rpc_ready_=false,cdvd_ready_=false;
+    std::vector<RomEntry> boot_modules_;
+    std::map<U,U> allocations_;
+    std::vector<std::uint8_t> reply_;
+    U allocate(U size);
+    bool release(U addr);
+public:
+    explicit IopServices(std::shared_ptr<const IsoDisc> disc={}):disc_(std::move(disc)){}
+    void start(EeMemory& ee);
+    std::optional<U> submit(EeMemory& ee,U descriptors,U count);
+    bool completed(U id)const{return id&&id<=last_dma_;}
+    bool deliver(EeMemory& ee);
+    bool reply_pending()const{return !reply_.empty();}
+    bool rpc_ready()const{return rpc_ready_;}
+    // Native read-only disc service; not yet exposed as guest CDVD RPC.
+    std::optional<IsoEntry> search_file(const std::string& name)const{return disc_?disc_->find(name):std::nullopt;}
+    bool read_sectors(U lba,U count,U destination);
+    std::uint8_t read8(U address)const{return ram_.at(address);}
+};
+}

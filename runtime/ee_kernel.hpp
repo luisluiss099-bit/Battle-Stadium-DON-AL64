@@ -1,5 +1,6 @@
 #pragma once
 #include "ee_cpu.hpp"
+#include "iop_services.hpp"
 namespace al64 {
 // Cooperative diagnostic kernel; limited timer interrupts, no BIOS or timer preemption.
 struct EeSema { bool used=false; std::uint32_t count=0, maximum=0; };
@@ -31,6 +32,7 @@ struct EeKernel {
     struct IrqHandler {std::uint32_t pc=0,arg=0;};
     std::array<IrqHandler,15> irq_handlers{};
     std::array<IrqHandler,10> dma_handlers{};
+    std::optional<IopServices> iop;
     bool irq_active=false;
     EeCpu irq_saved{};
     bool custom_active=false;

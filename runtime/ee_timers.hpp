@@ -56,6 +56,7 @@ public:
             }
         }
     }
+    void raise(std::uint32_t bits){status_|=bits&0x7fffu;}
     std::uint32_t pending()const{return status_&mask_;}
     bool enable(unsigned cause,bool enable){
         if(cause>=15)throw std::out_of_range("invalid interrupt cause");

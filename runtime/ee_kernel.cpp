@@ -52,6 +52,7 @@ U32 pick_waiter(const EeKernel& k,U32 sem){
 }
 const char* syscall_name(std::uint32_t id){
     switch(id){
+    case 2:return "SetGsCrt";case 0x6b:return "SifStopDma";case 0x70:return "GsGetIMR";case 0x71:return "GsPutIMR";
     case 0x10:return "AddIntcHandler";case 0x11:return "RemoveIntcHandler";case 0x14:return "EnableIntc";case 0x15:return "DisableIntc";
     case 0x12:return "AddDmacHandler";case 0x13:return "RemoveDmacHandler";case 0x16:return "EnableDmac";case 0x17:return "DisableDmac";
     case 0x20:return "CreateThread";case 0x21:return "DeleteThread";case 0x22:return "StartThread";
@@ -72,8 +73,18 @@ StepResult kernel_step(EeKernel& k,EeCpu& c,EeMemory& m){
         c.pc=k.custom_return_pc;c.gpr[31]=k.custom_ra;k.custom_active=false;
         return {Stop::none,c.pc,0};
     }
-    if(k.irq_active&&c.pc==irq_return&&!c.delay){c=k.irq_saved;k.irq_active=false;return {Stop::none,c.pc,0};}
-    m.timers().tick();
+    if(k.irq_active&&c.pc==irq_return&&!c.delay){c=k.irq_saved;k.irq_active=false;maybe_switch(k,c);return {Stop::none,c.pc,0};}
+    m.timers().tick();m.timers().raise(m.gs().tick());
+    if(k.iop)k.iop->deliver(m);
+    const auto dma=m.dmac().pending();
+    if(dma&&!c.delay&&!k.custom_active&&!k.irq_active&&(c.cop0_status&0x10801u)==0x10801u&&!(c.cop0_status&6)){
+        U32 ch=0;while(ch<10&&!(dma&(1u<<ch)))++ch;
+        if(ch>=10||!k.dma_handlers[ch].pc)return {Stop::interrupt_pending,c.pc,0};
+        k.irq_saved=c;k.irq_active=true;m.dmac().acknowledge(ch);
+        c.cop0_status|=2;c.gpr[4].lo=ch;c.gpr[5].lo=k.dma_handlers[ch].arg;
+        c.gpr[6].lo=0;c.gpr[31].lo=irq_return;c.pc=k.dma_handlers[ch].pc;
+        return {Stop::none,c.pc,0};
+    }
     const auto pending=m.timers().pending();
     if(pending&&!c.delay&&!k.custom_active&&!k.irq_active&&
         (c.cop0_status&0x10401u)==0x10401u&&!(c.cop0_status&6)){
@@ -88,11 +99,24 @@ StepResult kernel_step(EeKernel& k,EeCpu& c,EeMemory& m){
 }
 KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     // A call in a delay slot needs exception/BD semantics that are not modelled.
-    if(c.delay||k.custom_active||k.irq_active)return KernelResult::unsupported;
+    if(c.delay||k.custom_active)return KernelResult::unsupported;
     try{
         if((m.read32(c.pc)&0xfc00003fu)!=0x0000000cu)return KernelResult::invalid;
     }catch(const std::exception&){return KernelResult::invalid;}
-    const U32 id=U32(c.gpr[3].lo);
+    U32 id=U32(c.gpr[3].lo);
+    if(k.irq_active){
+        // Permit only SIF receive rearm from the DMA callback, no scheduling.
+        if(id==0x78||id==0xffffff88u){m.dmac().arm_sif0();c.pc+=4;return KernelResult::handled;}
+        if(id==0xffffffbdu){
+            const U32 sem=U32(c.gpr[4].lo);
+            if(!sem||sem>=k.semas.size()||!k.semas[sem].used)return KernelResult::invalid;
+            auto& s=k.semas[sem];const auto waiter=pick_waiter(k,sem);
+            if(waiter){auto& th=k.threads[waiter];th.waiting_sema=0;ready(k,th);}
+            else{if(s.count==s.maximum)return KernelResult::invalid;++s.count;}
+            complete(c,sem);return KernelResult::handled;
+        }
+        return KernelResult::unsupported;
+    }
     const U32 a=U32(c.gpr[4].lo),b=U32(c.gpr[5].lo),d=U32(c.gpr[6].lo),
               e=U32(c.gpr[7].lo),f=U32(c.gpr[8].lo);
     // Guest-visible table: SDK initialization can inspect its registered pointers.
@@ -106,6 +130,11 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     }
     U32 result=0;
     switch(id){
+    case 2:
+        try{m.gs().set_crt(a,b,d);}catch(const std::exception&){return KernelResult::unsupported;}
+        c.pc+=4;return KernelResult::handled;
+    case 0x70:result=static_cast<U32>(m.gs().read(0x12001010));break;
+    case 0x71:m.gs().write(0x12001010,c.gpr[4].lo);c.pc+=4;return KernelResult::handled;
     case 0x10:
         if(a>=k.irq_handlers.size()||!valid_handler(k,b)||(d!=0&&d!=0xffffffffu)||k.irq_handlers[a].pc)
             return KernelResult::unsupported;
@@ -247,7 +276,7 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     case 0x40:{
         if(!k.thread_ready||!a||(a&3)||!in_ram(a,24))return KernelResult::invalid;
         const U32 maximum=m.read32(a+4),initial=m.read32(a+8);
-        if(m.read32(a+16))return KernelResult::unsupported;
+        // EE semaphore attr and option are ignored by the BIOS.
         if(!maximum||maximum>0x7fffffffu||initial>maximum)return KernelResult::invalid;
         for(U32 i=1;i<k.semas.size();++i)if(!k.semas[i].used){
             k.semas[i]={true,initial,maximum};result=i;break;
@@ -289,6 +318,17 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         // Synchronous unified RAM has no separate instruction/data caches.
         if(a!=0&&a!=2)return KernelResult::unsupported;
         c.pc+=4;return KernelResult::handled;
+    case 0x6b:
+        if(a>1)return KernelResult::unsupported;
+        m.dmac().stop_sif(a);c.pc+=4;return KernelResult::handled;
+    case 0x76:
+        if(!k.iop||!k.iop->completed(a))return KernelResult::unsupported;
+        result=0xffffffffu;break;
+    case 0x77:{
+        if(!k.iop)return KernelResult::unsupported;
+        auto token=k.iop->submit(m,a,b);if(!token)return KernelResult::unsupported;
+        result=*token;break;
+    }
     case 0x78:m.dmac().arm_sif0();c.pc+=4;return KernelResult::handled;
     case 0x79:case 0x7a:
         if(!EeSifRegisters::known(a)||(id==0x79&&a==2))return KernelResult::unsupported;

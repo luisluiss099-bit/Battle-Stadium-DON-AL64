@@ -26,7 +26,8 @@ public:
         else throw std::out_of_range("IOP-owned SIF mailbox");
         return old;
     }
-    // Future IOP transport can publish its actual address/flags here.
+    void iop_reset(){hw_={};sw_={};}
+    // IOP endpoint publishes address and flags after initialization.
     void iop_publish(U addr,U flags){hw_[1]=addr;hw_[3]|=flags;}
     void iop_ack(U flags){hw_[2]&=~flags;}
 };

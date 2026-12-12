@@ -6,24 +6,25 @@
 #include <iterator>
 #include <string>
 int main(int argc,char**argv){
-    if(argc!=2&&argc!=3){std::cerr<<"usage: ee_probe local.elf [max_steps]\n";return 2;}
+    if(argc!=2&&argc!=3){std::cerr<<"usage: ee_probe local.iso-or-elf [max_steps]\n";return 2;}
     try{
         unsigned long count=argc==3?std::stoul(argv[2]):1000;
         if(!count||count>100000000)throw std::invalid_argument("max_steps outside 1..100000000");
         std::ifstream f(argv[1],std::ios::binary);if(!f)throw std::runtime_error("cannot open ELF");
-        f.seekg(0,std::ios::end);auto size=f.tellg();
-        if(size<0||size>64*1024*1024)throw std::runtime_error("ELF too large");
-        f.seekg(0);std::vector<std::uint8_t> b(static_cast<std::size_t>(size));
-        if(!f.read(reinterpret_cast<char*>(b.data()),size))throw std::runtime_error("cannot read ELF");
-        auto image=al64::load_elf(b);al64::EeCpu cpu;cpu.pc=image.entry;
+        auto read=[&](std::uint64_t off,std::uint8_t* dst,std::size_t n){f.clear();f.seekg(off);if(!f.read(reinterpret_cast<char*>(dst),n))throw std::runtime_error("Short read");};
+        auto image=al64::load_elf(al64::read_game_elf(read));al64::EeCpu cpu;cpu.pc=image.entry;
         al64::EeKernel kernel(image.image_end,image.writable_bss);
+        std::uint8_t magic[4];read(0,magic,4);std::shared_ptr<const al64::IsoDisc> disc;
+        if(!(magic[0]==0x7f&&magic[1]=='E'&&magic[2]=='L'&&magic[3]=='F'))disc=std::make_shared<al64::IsoDisc>(read);
+        kernel.iop.emplace(disc);kernel.iop->start(image.memory);
         for(unsigned long n=0;n<count;++n){
             auto s=al64::kernel_step(kernel,cpu,image.memory);
             if(s.stop==al64::Stop::syscall){
                 const auto id=cpu.gpr[3].lo;
                 const auto caller=kernel.current;
+                const auto a0=cpu.gpr[4].lo,a1=cpu.gpr[5].lo;
                 const auto k=al64::handle_syscall(kernel,cpu,image.memory);
-                std::cout<<"syscall=0x"<<std::hex<<id<<" ("<<al64::syscall_name(static_cast<std::uint32_t>(id))<<") pc=0x"<<s.pc<<" result="<<static_cast<int>(k)<<" thread="<<std::dec<<caller<<" next="<<kernel.current<<std::hex<<" active_v0=0x"<<cpu.gpr[2].lo<<std::dec<<" steps="<<n<<"\n";
+                std::cout<<"syscall=0x"<<std::hex<<id<<" ("<<al64::syscall_name(static_cast<std::uint32_t>(id))<<") pc=0x"<<s.pc<<" result="<<static_cast<int>(k)<<" thread="<<std::dec<<caller<<" next="<<kernel.current<<std::hex<<" active_v0=0x"<<cpu.gpr[2].lo<<" a0="<<a0<<" a1="<<a1<<std::dec<<" steps="<<n<<"\n";
                 if(k==al64::KernelResult::handled)continue;
             }
             if(s.stop!=al64::Stop::none){

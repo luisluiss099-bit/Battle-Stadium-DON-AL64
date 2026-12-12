@@ -202,9 +202,17 @@ StepResult step(EeCpu& c,EeMemory& m){
             m.write(base+begin,bytes,end-begin);break;
         }
         case 28:
-            if(fn==0x28&&sa==0x10){
+            if((fn==0x18||fn==0x19)&&!sa){
+                const auto sw=[](U32 v){return std::int64_t(v)-(v&0x80000000u?0x100000000LL:0);};
+                U64 product=fn==0x18?U64(sw(U32(a))*sw(U32(b))):U64(U32(a))*U32(b);
+                c.lo1=sx32(U32(product));c.hi1=sx32(U32(product>>32));put(rd,c.lo1);
+            }else if((fn==0x10||fn==0x12)&&!rs&&!rt&&!sa)put(rd,fn==0x10?c.hi1:c.lo1);
+            else if(fn==0x28&&sa==0x10){
                 const auto h=satpair(c.gpr[rs].hi,c.gpr[rt].hi);
                 const auto l=satpair(a,b);if(rd)c.gpr[rd]={l,h};
+            }else if(fn==0x29&&(sa==0x12||sa==0x13)){
+                const auto h=sa==0x12?c.gpr[rs].hi|c.gpr[rt].hi:~(c.gpr[rs].hi|c.gpr[rt].hi);
+                const auto l=sa==0x12?a|b:~(a|b);if(rd)c.gpr[rd]={l,h};
             }else if(fn==0x29&&sa==27&&!rs){
                 const U64 lo=(b&0xffffu)*0x0001000100010001ULL;
                 const U64 hi=(c.gpr[rt].hi&0xffffu)*0x0001000100010001ULL;
@@ -255,6 +263,7 @@ StepResult step(EeCpu& c,EeMemory& m){
             const std::uint8_t bytes[]={std::uint8_t(b),std::uint8_t(b>>8)};
             m.write(addr,bytes,2);break;
         }
+        case 47:if(rt!=0x18&&rt!=0x1a&&rt!=0x10)return stop(Stop::unsupported);break; // unified RAM cache maintenance
         case 49:c.fpr[rt]=m.read32(U32(a+sx16(imm)));break;
         case 57:{
             const U32 addr=U32(a+sx16(imm)),v=c.fpr[rt];if(addr&3)return stop(Stop::memory_fault);

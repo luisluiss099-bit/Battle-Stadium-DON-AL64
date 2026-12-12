@@ -36,6 +36,12 @@ public:
         }
         throw std::out_of_range("unmapped/read-only DMAC register");
     }
+    void complete_gif(U control,U bytes){channels_[2][0]=control&~0x100u;channels_[2][1]+=bytes;channels_[2][2]=0;global_[1]|=4;}
+    void stop_sif(unsigned channel){channels_[channel==0?5:6][0]&=~0x100u;}
+    bool sif0_armed()const{return (channels_[5][0]&0x100)!=0;}
+    void complete_sif0(){channels_[5][0]&=~0x100u;global_[1]|=1u<<5;}
+    U pending()const{return (global_[1]&0x3ffu)&(global_[1]>>16);}
+    void acknowledge(unsigned c){global_[1]&=~(1u<<c);}
     void arm_sif0(){channels_[5][2]=0;channels_[5][0]=0x184;}
     bool enable_irq(unsigned c,bool enable){
         if(c>=10)throw std::out_of_range("invalid DMAC channel");
