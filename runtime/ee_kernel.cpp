@@ -225,9 +225,9 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         auto& cur=k.threads[k.current];
         if(cur.wakeup_count){--cur.wakeup_count;result=0;break;}
         const U32 next=pick_ready(k);
-        if(!next)return KernelResult::would_block;
+        if(!next&&!k.iop)return KernelResult::would_block;
         complete(c,0);cur.context=c;cur.state=ThreadState::waiting;cur.waiting_sema=0;cur.ticket=k.next_ticket++;
-        dispatch(k,c,next);return KernelResult::handled;
+        if(next)dispatch(k,c,next);else k.idle=true;return KernelResult::handled;
     }
     case 0x33:case 0x35:case 0xffffffccu:{
         if(!a||a>=k.threads.size()||!k.threads[a].used||k.threads[a].state==ThreadState::dormant)return KernelResult::invalid;

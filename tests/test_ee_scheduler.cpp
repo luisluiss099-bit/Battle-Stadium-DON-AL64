@@ -98,5 +98,13 @@ int main(){
     check(!k.irq_active&&!k.idle&&k.current==1&&c.pc==resume&&c.gpr[2].lo==sem);
     check(call(0x11,5,second)==KernelResult::handled&&k.irq_handlers[5].size()==1);
     check(call(0x11,5,first)==KernelResult::handled&&k.irq_handlers[5].empty());
+    // SleepThread also permits the last runnable thread to block until an IRQ wakes it.
+    word(m,0x1940,0x2403ffcc);word(m,0x1944,0x24040001);
+    c.gpr[6].lo=0;check(call(0x10,5,0x1940)==KernelResult::handled);
+    resume=c.pc+4;check(call(0x32)==KernelResult::handled&&k.idle&&k.threads[1].state==ThreadState::waiting);
+    check(kernel_step(k,c,m).stop==Stop::none&&k.idle&&c.pc==resume);
+    m.timers().raise(1u<<5);
+    for(unsigned i=0;i<16;++i){auto step=kernel_step(k,c,m);if(step.stop==Stop::syscall)check(handle_syscall(k,c,m)==KernelResult::handled);else check(step.stop==Stop::none);if(!k.irq_active&&!k.idle)break;}
+    check(!k.irq_active&&!k.idle&&k.current==1&&c.pc==resume&&c.gpr[2].lo==0);
     std::cout<<"Scheduler checks passed\n";
 }
