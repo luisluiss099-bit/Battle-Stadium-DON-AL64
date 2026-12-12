@@ -21,6 +21,6 @@ KEY="$OUT/debug.keystore"
 if [[ ! -f "$KEY" ]]; then
     keytool -genkeypair -keystore "$KEY" -storepass android -keypass android -alias androiddebugkey -dname "CN=AL64 Diagnostic Debug" -keyalg RSA -keysize 2048 -validity 10000
 fi
-"$BT/apksigner" sign --ks "$KEY" --ks-pass pass:android --key-pass pass:android --out "$OUT/DON-AL64-v0.0.10-diagnostic-arm64.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify --verbose "$OUT/DON-AL64-v0.0.10-diagnostic-arm64.apk"
-"$BT/aapt2" dump badging "$OUT/DON-AL64-v0.0.10-diagnostic-arm64.apk"
+"$BT/apksigner" sign --ks "$KEY" --ks-pass pass:android --key-pass pass:android --out "$OUT/DON-AL64-v0.0.11-diagnostic-arm64.apk" "$OUT/aligned.apk"
+"$BT/apksigner" verify --verbose "$OUT/DON-AL64-v0.0.11-diagnostic-arm64.apk"
+"$BT/aapt2" dump badging "$OUT/DON-AL64-v0.0.11-diagnostic-arm64.apk"

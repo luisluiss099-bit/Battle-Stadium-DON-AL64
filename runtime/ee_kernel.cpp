@@ -6,6 +6,15 @@ constexpr U32 auto_address=0xffffffffu;
 constexpr U32 custom_return=0xfffffff0u;
 constexpr U32 ram_end=static_cast<U32>(ee_ram_size);
 bool in_ram(U32 a,U32 n){return U64(a)+n<=ram_end;}
+bool valid_handler(const EeKernel& k,U32 address){
+    if(!address||(address&3))return false;
+    if(address>=0x80000000u&&address<0x80080000u){
+        const auto p=address&0x1fffffffu;
+        return p>=0x10000u&&(p<EeKernel::syscall_table||p>=EeKernel::syscall_table+2048);
+    }
+    return U64(address)+4<=k.image_end;
+}
+void write_word(EeMemory& m,U32 p,U32 v){const std::uint8_t b[]={std::uint8_t(v),std::uint8_t(v>>8),std::uint8_t(v>>16),std::uint8_t(v>>24)};m.write(p,b,4);}
 void complete(EeCpu& c,U32 result){
     c.gpr[2].lo=U64(result)|((result&0x80000000u)?0xffffffff00000000ULL:0);
     c.pc+=4;
@@ -70,20 +79,22 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     const U32 id=U32(c.gpr[3].lo);
     const U32 a=U32(c.gpr[4].lo),b=U32(c.gpr[5].lo),d=U32(c.gpr[6].lo),
               e=U32(c.gpr[7].lo),f=U32(c.gpr[8].lo);
-    // Dispatch registered guest functions only within the loaded image. No
-    // BIOS, kernel aliases, privileged memory or nested exceptions are faked.
+    // Guest-visible table: SDK initialization can inspect its registered pointers.
+    // Only registered IDs dispatch; no host or BIOS function pointers exist.
     if(id<k.syscall_handlers.size()&&k.syscall_handlers[id]){
+        const U32 handler=m.read32(EeKernel::syscall_table+id*4);
+        if(!valid_handler(k,handler))return KernelResult::unsupported;
         k.custom_active=true;k.custom_return_pc=c.pc+4;k.custom_ra=c.gpr[31];
-        c.gpr[31].lo=custom_return;c.pc=k.syscall_handlers[id];
+        c.gpr[31].lo=custom_return;c.pc=handler;
         return KernelResult::handled;
     }
     U32 result=0;
     switch(id){
     case 0x74:
-        if(!k.thread_ready||a>=k.syscall_handlers.size()||a==0x74||!b||
-           (b&3)||!in_ram(b,4)||U64(b)+4>k.image_end)
+        if(!k.thread_ready||a>=k.syscall_handlers.size()||a==0x74||!valid_handler(k,b))
             return KernelResult::unsupported;
         k.syscall_handlers[a]=b;
+        write_word(m,EeKernel::syscall_table+a*4,b);
         // SetSyscall is void: do not overwrite the caller's v0.
         c.pc+=4;return KernelResult::handled;
     case 0x3c:{
@@ -196,6 +207,10 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         else {result=0xffffffffu;}
         break;
     }
+    case 0x64:
+        // Synchronous unified RAM has no separate instruction/data caches.
+        if(a!=0&&a!=2)return KernelResult::unsupported;
+        c.pc+=4;return KernelResult::handled;
     case 0x7f:result=ram_end;break;
     default:return KernelResult::unsupported;
     }

@@ -42,8 +42,8 @@ StepResult step(EeCpu& c,EeMemory& m){
     const U32 op=w>>26,rs=(w>>21)&31,rt=(w>>16)&31,rd=(w>>11)&31,sa=(w>>6)&31,fn=w&63,imm=w&0xffff;
     const auto a=c.gpr[rs].lo,b=c.gpr[rt].lo;
     auto put=[&](U32 r,U64 x){if(r)c.gpr[r].lo=x;};
-    bool branch=false;U32 dest=0;
-    const bool control=(op>=2&&op<=7)||(op==0&&(fn==8||fn==9));
+    bool branch=false,annul=false;U32 dest=0;
+    const bool control=(op>=2&&op<=7)||(op>=20&&op<=23)||(op==0&&(fn==8||fn==9));
     if(c.delay&&control)return stop(Stop::branch_in_delay);
     auto jump=[&](U32 d){branch=true;dest=d;};
     auto cond=[&](bool t){jump(t?p+4+U32(sx16(imm)*4):p+8);};
@@ -53,8 +53,11 @@ StepResult step(EeCpu& c,EeMemory& m){
             switch(fn){
             case 0: if(rs)return stop(Stop::unsupported);put(rd,sx32(U32(b)<<sa));break;
             case 2: if(rs)return stop(Stop::unsupported);put(rd,sx32(U32(b)>>sa));break;
+            case 3: if(rs)return stop(Stop::unsupported);put(rd,sx32((U32(b)>>sa)|((b&0x80000000u)&&sa?(0xffffffffu<<(32-sa)):0u)));break;
             case 8: if(rt||rd||sa)return stop(Stop::unsupported);jump(U32(a));break;
             case 9: if(rt||sa)return stop(Stop::unsupported);put(rd,sx32(p+8));jump(U32(a));break;
+            case 10:if(sa)return stop(Stop::unsupported);if(!b)put(rd,a);break;
+            case 11:if(sa)return stop(Stop::unsupported);if(b)put(rd,a);break;
             case 12: return stop(Stop::syscall);
             case 15: if(rs||rt||rd||(sa!=0&&sa!=16))return stop(Stop::unsupported);break; // synchronous RAM-only reference
             case 0x10: if(rs||rt||sa)return stop(Stop::unsupported);put(rd,c.hi);break;
@@ -114,6 +117,12 @@ StepResult step(EeCpu& c,EeMemory& m){
         case 13:put(rt,a|imm);break;
         case 14:put(rt,a^imm);break;
         case 15:if(rs)return stop(Stop::unsupported);put(rt,sx32(imm<<16));break;
+        case 20:case 21:case 22:case 23:{
+            if(op>=22&&rt)return stop(Stop::unsupported);
+            const bool take=op==20?a==b:op==21?a!=b:op==22?(a==0||lt(a,0)):(a!=0&&!lt(a,0));
+            if(take)cond(true);else annul=true;
+            break;
+        }
         case 25:put(rt,a+sx16(imm));break;
         case 28:
             if(fn==0x28&&sa==0x10){
@@ -143,6 +152,8 @@ StepResult step(EeCpu& c,EeMemory& m){
             for(unsigned j=0;j<8;++j)data[j]=std::uint8_t(b>>(j*8));
             m.write(addr,data,8);break;
         }
+        case 32:{const U32 v=m.read8(U32(a+sx16(imm)));put(rt,v&128?sx32(v|0xffffff00u):v);break;}
+        case 36:put(rt,m.read8(U32(a+sx16(imm))));break;
         case 40:{const auto byte=std::uint8_t(b);m.write(U32(a+sx16(imm)),&byte,1);break;}
         case 35:put(rt,sx32(m.read32(U32(a+sx16(imm)))));break;
         case 39:put(rt,m.read32(U32(a+sx16(imm))));break;
@@ -156,6 +167,7 @@ StepResult step(EeCpu& c,EeMemory& m){
     }catch(const std::exception&){return stop(Stop::memory_fault);}
     c.gpr[0]={};
     if(c.delay){c.pc=c.target;c.delay=false;}
+    else if(annul)c.pc=p+8;
     else{c.pc=p+4;if(branch){c.delay=true;c.target=dest;}}
     return stop(Stop::none);
 }

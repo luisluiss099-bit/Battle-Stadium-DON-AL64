@@ -35,5 +35,16 @@ int main(){
     bad=b;put(bad,24,0x1004);rejected([&]{load_elf(bad);});
     bad=b;put(bad,76,4);rejected([&]{load_elf(bad);});
     bad=b;put(bad,56,0x84);rejected([&]{load_elf(bad);});
+    require(image.memory.read32(0x801000)==0,"unallocated RAM");
+    require(image.memory.read32(0x80001000)==0x12345678,"KSEG0 alias");
+    require(image.memory.read32(0xa0001000)==0x12345678,"KSEG1 alias");
+    std::uint8_t bytes[]={3,0,0,0};
+    image.memory.write(0xa0001000,bytes,4);
+    require(image.memory.read32(0x1000)==3,"alias write");
+    require(image.memory.read32(0x10001810)==0,"Timer 3 reset");
+    image.memory.write(0x10001810,bytes,4);
+    require(image.memory.read32(0x10001810)==3,"Timer 3 disabled configuration");
+    bytes[0]=0x80;rejected([&]{image.memory.write(0x10001810,bytes,4);});
+    rejected([&]{image.memory.read32(0x10001800);});
     std::cout<<"EE memory and ELF loader checks passed\n";
 }

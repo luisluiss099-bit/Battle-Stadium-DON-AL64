@@ -69,11 +69,18 @@ int main(){
     word(m,0x1800,0x2402002a);word(m,0x1804,0x03e00008);word(m,0x1808,0);
     check(call(0x74,0x83,0x1800)==KernelResult::handled);
     check(explicit_k.syscall_handlers[0x83]==0x1800);
+    check(m.read32(0x80000000u+EeKernel::syscall_table+0x83*4)==0x1800);
     c.gpr[31]={0x1234,0x5678};prev=c.pc;
     check(call(0x83)==KernelResult::handled&&explicit_k.custom_active&&c.pc==0x1800);
     for(unsigned i=0;i<4;++i)check(kernel_step(explicit_k,c,m).stop==Stop::none);
     check(!explicit_k.custom_active&&c.pc==prev+4&&c.gpr[2].lo==42&&c.gpr[31].lo==0x1234&&c.gpr[31].hi==0x5678);
     check(call(0x74,0x84,0x80000000)==KernelResult::unsupported);
     check(explicit_k.syscall_handlers[0x84]==0);
+    word(m,0x80076000,0x24020007);word(m,0x80076004,0x03e00008);word(m,0x80076008,0);
+    check(call(0x74,0x5b,0x80076000)==KernelResult::handled);
+    prev=c.pc;check(call(0x5b)==KernelResult::handled&&c.pc==0x80076000);
+    for(unsigned i=0;i<4;++i)check(kernel_step(explicit_k,c,m).stop==Stop::none);
+    check(c.pc==prev+4&&c.gpr[2].lo==7);
+    check(call(0x64,0)==KernelResult::handled&&call(0x64,2)==KernelResult::handled);
     std::cout<<"Kernel diagnostic tests passed\n";
 }

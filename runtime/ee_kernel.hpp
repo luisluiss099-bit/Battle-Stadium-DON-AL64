@@ -22,7 +22,8 @@ struct EeKernel {
     std::array<EeThread,32> threads{};
     std::uint32_t main_priority=64, current=1;
     std::uint64_t next_ticket=1;
-    std::array<std::uint32_t,256> syscall_handlers{};
+    static constexpr std::uint32_t syscall_table=0x00070000u;
+    std::array<std::uint32_t,512> syscall_handlers{};
     bool custom_active=false;
     std::uint32_t custom_return_pc=0;
     EeReg custom_ra{};

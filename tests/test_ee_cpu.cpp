@@ -68,5 +68,13 @@ int main(){
     check(step(c,m).stop==Stop::unsupported&&c.pc==0x1064);
     c.fpr[2]=1;check(step(c,m).stop==Stop::unsupported);
     word(m,0x1064,i(31,0,5,0x301));check(step(c,m).stop==Stop::unsupported);
+    c.pc=0x2000;c.delay=false;c.gpr[1].lo=1;c.gpr[2].lo=2;
+    word(m,0x2000,i(20,1,2,2));word(m,0x2004,i(9,0,3,99));word(m,0x2008,r(1,0,3,10));
+    check(step(c,m).stop==Stop::none&&c.pc==0x2008&&!c.delay);
+    check(step(c,m).stop==Stop::none&&c.gpr[3].lo==1);
+    word(m,0x200c,i(21,1,2,2));word(m,0x2010,r(2,1,4,11));word(m,0x2018,i(36,0,5,0x300));
+    check(step(c,m).stop==Stop::none&&c.delay);
+    check(step(c,m).stop==Stop::none&&c.pc==0x2018&&c.gpr[4].lo==2);
+    check(step(c,m).stop==Stop::none&&c.gpr[5].lo==255);
     std::cout<<"EE CPU checks passed\n";
 }
