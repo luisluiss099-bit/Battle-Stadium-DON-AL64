@@ -68,7 +68,7 @@ const char* syscall_name(std::uint32_t id){
     case 0x40:return "CreateSema";case 0x41:return "DeleteSema";case 0x42:return "SignalSema";
     case 0x44:return "WaitSema";case 0x45:return "PollSema";
     case 0x4a:return "SetOsdConfigParam";case 0x4b:return "GetOsdConfigParam";case 0x6e:return "SetOsdConfigParam2";case 0x6f:return "GetOsdConfigParam2";
-    case 0x64:return "FlushCache";case 0x74:return "SetSyscall";
+    case 0x64:return "FlushCache";case 0x74:return "SetSyscall";case 0x73:return "SetVSyncFlag";
     case 0x76:return "SifDmaStat";case 0x77:return "SifSetDma";case 0x78:return "SifSetDChain";
     case 0x79:return "SifSetReg";case 0x7a:return "SifGetReg";case 0x7c:return "Deci2Call";case 0x7f:return "GetMemorySize";
     default:return "unknown";
@@ -86,7 +86,8 @@ StepResult kernel_step(EeKernel& k,EeCpu& c,EeMemory& m){
         return {Stop::none,c.pc,0};
     }
     m.timers().tick();const auto video_event=m.gs().tick();m.timers().raise(video_event);
-    if(k.iop){if(video_event&&!k.iop->on_vblank(m,(video_event&(1u<<3))?1:0))return {Stop::unsupported,c.pc,0};k.iop->deliver(m);}
+    if((video_event&(1u<<2))&&k.vsync_flag){write_word(m,k.vsync_flag,1);if(k.vsync_csr){auto csr=m.gs().read(0x12001000);write_word(m,k.vsync_csr,U32(csr));write_word(m,k.vsync_csr+4,U32(csr>>32));}}
+    if(k.iop){if(!k.iop->tick(m))return {Stop::unsupported,c.pc,0};if(video_event&&!k.iop->on_vblank(m,(video_event&(1u<<3))?1:0))return {Stop::unsupported,c.pc,0};k.iop->deliver(m);}
     const auto dma=m.dmac().pending();
     if(dma&&!c.delay&&!k.custom_active&&!k.irq_active&&(c.cop0_status&0x10801u)==0x10801u&&!(c.cop0_status&6)){
         U32 ch=0;while(ch<10&&!(dma&(1u<<ch)))++ch;
@@ -165,6 +166,9 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     case 0x16:case 0x17:
         if(a>=10)return KernelResult::invalid;
         result=m.dmac().enable_irq(a,id==0x16)?1:0;break;
+    case 0x73:
+        if((a&&((a&3)||!in_ram(a,4)))||(b&&((b&7)||!in_ram(b,8))))return KernelResult::invalid;
+        k.vsync_flag=a;k.vsync_csr=b;c.pc+=4;return KernelResult::handled;
     case 0x74:
         if(!k.thread_ready||a>=k.syscall_handlers.size()||a==0x74||!valid_handler(k,b))
             return KernelResult::unsupported;

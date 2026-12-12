@@ -40,6 +40,7 @@ struct EeKernel {
     bool irq_dma=false;
     std::optional<IopServices> iop;
     std::string debug_log;
+    std::uint32_t vsync_flag=0,vsync_csr=0;
     bool idle=false;
     bool irq_active=false;
     EeCpu irq_saved{};

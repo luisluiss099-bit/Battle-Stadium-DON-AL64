@@ -126,3 +126,7 @@ Added bounded SPU2 normal DMA writes, two planar PCM AutoDMA buffers, DMA comple
 ### Shared IOP heap checkpoint
 
 Original-disc RPC now passes the sysmem:4 request using the shared allocation map. Guest allocations are aligned to 256 bytes, cannot overlap modules/stacks or host allocations, and can only be freed by their owner. Module load, VBLANK, and resident RPC stage heap changes with RAM and CPU state. Original-disc execution next stops in the same RPC on timrman:4 (source 1, 32-bit counter), IOP PC 1045628. All 19 local test suites passed. Gameplay remains unverified.
+
+### IOP hard timers and VSYNC checkpoint
+
+Local original ISO passes timrman:4/20/22/23 and executes the actual timer callback and woken worker. Added approximate system-clock timer prescaling, guest callback return/rearm, IOP sleep/wakeup, 64-bit system time conversion, QueryIntrContext, EE SetVSyncFlag, and DIV1/DIVU1. The 500,000,000-iteration probe reaches its raised limit without an unsupported-opcode stop, but remains in recurring VBLANK/RPC activity; this is not evidence of gameplay or full boot. Timing is approximate, and repeated VBLANK/RPC requires diagnosis. All 14 CTest and 5 Python suites pass locally, including timer callback, wakeup, VSYNC and division regressions. No game assets uploaded. Technical reference: https://psi-rockin.github.io/ps2tek/ .

@@ -140,5 +140,10 @@ int main(){
     check(step(c,m).stop==Stop::none&&c.fpr[3]==0x3eaaaaaa);
     c.cop0_taglo=0x1234;word(m,0x215c,i(47,0,0x10,0));word(m,0x2160,(16u<<26)|(2u<<16)|(28u<<11));
     check(step(c,m).stop==Stop::none&&c.cop0_taglo==0);check(step(c,m).stop==Stop::none&&c.gpr[2].lo==0);
+    c.pc=0x2180;c.gpr[1].lo=0xfffffffffffffff9ULL;c.gpr[2].lo=3;c.lo=123;c.hi=456;
+    word(m,0x2180,(28u<<26)|(1u<<21)|(2u<<16)|0x1a);word(m,0x2184,(28u<<26)|(1u<<21)|(2u<<16)|0x1b);
+    check(step(c,m).stop==Stop::none&&c.lo1==0xfffffffffffffffeULL&&c.hi1==~0ULL&&c.lo==123&&c.hi==456);
+    check(step(c,m).stop==Stop::none&&c.lo1==0x55555553&&c.hi1==0);
+    c.gpr[2].lo=0;word(m,0x2188,(28u<<26)|(1u<<21)|(2u<<16)|0x1a);check(step(c,m).stop==Stop::none&&c.lo1==1&&c.hi1==0xfffffffffffffff9ULL);
     std::cout<<"EE CPU checks passed\n";
 }

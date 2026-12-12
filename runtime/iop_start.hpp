@@ -29,6 +29,8 @@ class IopMachine {
     std::array<bool,16> dma_enabled{};
     std::array<std::array<U,3>,2> spu_dma{};
     std::array<bool,2> spu_dma_irq{};
+    struct HardTimer {U prescale=0,mode=0,count=0,compare=0,phase=0,handler=0,arg=0,gp=0;bool running=false,pending=false;};
+    std::array<HardTimer,6> hard_timers{};
     IopSync sync;
     bool intr_enabled=true,started=false,sif_initialized=false,rpc_initialized=false;
     struct Queue {U tid=0,head=0;};
@@ -44,6 +46,8 @@ class IopMachine {
     std::optional<IopCpu> irq_saved;
     U irq_thread=0;
     bool external_irq=false;
+    unsigned timer_irq=0;
+    std::uint64_t system_ticks=0;
     struct VblankHandler {U end,priority,pc,arg,gp;};
     std::vector<VblankHandler> vblank_handlers;
     static constexpr U irq_return=0xffffffc0u;
@@ -65,6 +69,19 @@ class IopMachine {
     bool mapped(U addr,U n)const{for(auto& [base,end]:images)if(addr>=base&&std::uint64_t(addr)+n<=end)return true;return false;}
 public:
     explicit IopMachine(U bottom=0x1c0000):sync(bottom,0x1f0000,0,0),stack_bottom(bottom){}
+    void tick_timers(U cycles){system_ticks+=cycles;for(unsigned i=0;i<6;++i){auto& t=hard_timers[i];if(!t.running)continue;const auto elapsed=std::uint64_t(t.phase)+cycles;t.phase=U(elapsed%t.prescale);const auto next=std::uint64_t(t.count)+elapsed/t.prescale;
+        if(t.handler&&t.compare&&next>=t.compare){t.pending=true;t.count=U(next%t.compare);}else t.count=U(next);if(i<3)t.count&=65535;}}
+    bool timer_pending()const{for(auto& t:hard_timers)if(t.pending)return true;return false;}
+    bool on_timer(std::vector<B>& ram,std::string& error,IopAllocations* heap=nullptr){
+        if(!intr_enabled||irq_saved||active_rpc)return true;
+        for(unsigned i=0;i<6;++i){auto& t=hard_timers[i];if(!t.pending)continue;t.pending=false;
+            auto& c=sync.cpu();irq_saved=c;irq_thread=sync.current;external_irq=true;timer_irq=i+1;
+            c={};c.pc=t.handler;c.r[4]=t.arg;c.r[28]=t.gp;c.r[29]=0x1f8000;c.r[31]=irq_return;
+            auto r=run(ram,100000,nullptr,heap);if(r.stop!=IopStartResult::Stop::irq_done){error="IOP timer IRQ pc="+std::to_string(r.pc)+" "+r.detail;return false;}
+        }
+        auto r=run(ram,100000,nullptr,heap);if(r.stop!=IopStartResult::Stop::quiescent&&r.stop!=IopStartResult::Stop::returned){error="IOP timer worker pc="+std::to_string(r.pc)+" "+r.detail;return false;}return true;
+    }
+    bool has_running_timer()const{for(auto& t:hard_timers)if(t.running)return true;return false;}
     bool owns_allocation(U addr)const{return guest_allocations.count(addr)!=0;}
     const std::string& debug_log()const{return debug_log_;}
     bool has_vblank(unsigned end)const{return sync.has_vblank(end)||std::any_of(vblank_handlers.begin(),vblank_handlers.end(),[&](const auto& h){return h.end==end;});}
@@ -135,6 +152,7 @@ public:
         spu2.dma_write(core,ram.data()+madr,std::size_t(bytes));spu_dma[core][0]=madr+U(bytes);spu_dma[core][1]&=65535;spu_dma[core][2]=v&~0x1000000u;spu_dma_irq[core]=true;return;
     }spu_dma[core][index]=v;return;}if(IopSpu2::handles(a)){spu2.write(a,v,n);return;}if(IopSio2::handles(a)){sio2.write(a,v,n);return;}if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");for(unsigned i=0;i<n;++i)ram[a+i]=B(v>>(8*i));};
     for(;out.steps<limit;++out.steps){
+        tick_timers(1);
         if(!irq_saved&&!sync.schedule(intr_enabled)){
             out.waiting=sync.waiting();
             out.stop=sync.threads[1].state==IopSync::State::finished?(out.waiting?IopStartResult::Stop::quiescent:IopStartResult::Stop::returned):IopStartResult::Stop::blocked;
@@ -144,6 +162,7 @@ public:
         if(sync.current!=1||(startup&&c.pc!=IopSync::return_pc&&(c.pc<startup->base||std::uint64_t(c.pc)+4>std::uint64_t(startup->base)+startup->bytes.size())))local_only=false;
         if(c.pc==irq_return){
             if(!irq_saved||irq_thread!=sync.current||c.delay){out.stop=IopStartResult::Stop::bus;out.detail="invalid IOP IRQ return";return snapshot();}
+            if(timer_irq){auto& t=hard_timers[timer_irq-1];if(c.r[2])t.compare=c.r[2];else t.running=false;timer_irq=0;}
             c=*irq_saved;irq_saved.reset();if(external_irq){external_irq=false;out.stop=IopStartResult::Stop::irq_done;return snapshot();}continue;
         }
         bool took_spu_irq=false;
@@ -187,7 +206,7 @@ public:
                     if((lib->second.version>>8)!=(imp.version>>8)||lib->second.version<imp.version||imp.ordinal>=lib->second.entries.size()){out.stop=IopStartResult::Stop::import;out.detail=imp.library+": version/ordinal";return snapshot();}
                     if(c.load_reg)c.r[c.load_reg]=c.load_value;c.load_reg=0;c.pc=lib->second.entries[imp.ordinal];continue;
                 }
-                if(irq_saved&&!((imp.library=="thevent"&&imp.ordinal==7)||(imp.library=="thsemap"&&imp.ordinal==7))){out.stop=IopStartResult::Stop::import;out.detail="unsupported IRQ import "+imp.library+":"+std::to_string(imp.ordinal);return snapshot();}
+                if(irq_saved&&!((imp.library=="thevent"&&imp.ordinal==7)||(imp.library=="thsemap"&&imp.ordinal==7)||(imp.library=="thbase"&&imp.ordinal==26)||(imp.library=="intrman"&&imp.ordinal==23))){out.stop=IopStartResult::Stop::import;out.detail="unsupported IRQ import "+imp.library+":"+std::to_string(imp.ordinal);return snapshot();}
                 const U a=c.r[4],b=c.r[5],d=c.r[6],e=c.r[7];
                 auto complete=[&](U result){IopSync::complete(c,result);};
                 auto check=[](bool ok){if(!ok)throw std::runtime_error("invalid IOP service arguments");};
@@ -309,6 +328,11 @@ public:
                         case 6:sync.start_thread(a,b);complete(0);continue;
                         case 8:check(sync.current!=1);sync.finish();continue;
                         case 20:complete(sync.current);continue;
+                        case 24:sync.sleep_thread();continue;
+                        case 25:case 26:complete(sync.wake_thread(a));continue;
+                        case 34:check(a&&!(a&3)&&a<=ram.size()-8);write(a,U(system_ticks),4);write(a+4,U(system_ticks>>32),4);complete(0);continue;
+                        case 39:{check(b&&!(b&3)&&b<=ram.size()-8);auto ticks=std::uint64_t(a)*36864/1000;write(b,U(ticks),4);write(b+4,U(ticks>>32),4);complete(c.r[2]);continue;}
+                        case 40:{check(a&&!(a&3)&&a<=ram.size()-8&&(!b||(!(b&3)&&b<=ram.size()-4))&&(!d||(!(d&3)&&d<=ram.size()-4)));auto ticks=std::uint64_t(read(a,4))|(std::uint64_t(read(a+4,4))<<32);if(b)write(b,U(ticks/36864000),4);if(d)write(d,U((ticks%36864000)*1000/36864),4);complete(c.r[2]);continue;}
                         case 22:{
                             check(b&&!(b&3)&&b<=ram.size()&&68<=ram.size()-b);
                             const auto status=sync.thread_status(a);
@@ -330,6 +354,32 @@ public:
                         case 7:check(a<irq.size());if(b)write(b,irq[a].enabled?1:0,4);irq[a].enabled=false;complete(0);continue;
                         case 17:++suspends;write(a,intr_enabled?1:0,4);intr_enabled=false;complete(0);continue;
                         case 18:++resumes;check(a<=1);intr_enabled=a!=0;complete(0);continue;
+                        case 23:complete(irq_saved?1:0);continue;
+                        }
+                    }else if(imp.library=="timrman"){
+                        // Only system-clock timers. IDs are one-based hardware indices.
+                        if(imp.ordinal==4){
+                            check(a==1&&(b==16||b==32)&&(d==1||d==8||d==16||d==256));
+                            U result=0;for(unsigned i=0;i<6;++i){if((i<3?16u:32u)!=b||hard_timers[i].prescale)continue;
+                                if((i<2||i==3)&&d!=1)continue;if(i==2&&d!=1&&d!=8)continue;if(i>=4&&d==8)continue;
+                                hard_timers[i].prescale=d;result=i+1;break;}
+                            complete(result);continue;
+                        }
+                        check(a&&a<=hard_timers.size()&&hard_timers[a-1].prescale);
+                        auto& t=hard_timers[a-1];
+                        switch(imp.ordinal){
+                        case 6:t={};complete(0);continue;
+                        case 7:check(b==0);t.mode=b;t.count=0;complete(c.r[2]);continue;
+                        case 8:complete(t.mode);continue;
+                        case 9:t.count=a<=3?b&65535:b;complete(c.r[2]);continue;
+                        case 10:complete(t.count);continue;
+                        case 11:t.compare=a<=3?b&65535:b;complete(c.r[2]);continue;
+                        case 12:complete(t.compare);continue;
+                        case 16:complete(a<=3?a+3:a+11);continue;
+                        case 20:check(b&&mapped(d,4)&&!(d&3));t.compare=b;t.handler=d;t.arg=e;t.gp=c.r[28];complete(0);continue;
+                        case 22:check(b==1&&d==0&&e==t.prescale);t.count=t.phase=t.mode=0;t.running=false;complete(0);continue;
+                        case 23:t.running=true;complete(0);continue;
+                        case 24:t.running=false;complete(0);continue;
                         }
                     }else if(imp.library=="dmacman"){
                         switch(imp.ordinal){
@@ -339,7 +389,7 @@ public:
                     }
                 }catch(const std::exception& ex){out.stop=IopStartResult::Stop::bus;out.detail=imp.library+":"+std::to_string(imp.ordinal)+" "+ex.what();return snapshot();}
             }
-            out.stop=IopStartResult::Stop::import;out.detail=imp.library+":"+std::to_string(imp.ordinal)+" a0="+std::to_string(c.r[4])+" a1="+std::to_string(c.r[5]);return snapshot();
+            out.stop=IopStartResult::Stop::import;out.detail=imp.library+":"+std::to_string(imp.ordinal)+" a0="+std::to_string(c.r[4])+" a1="+std::to_string(c.r[5])+" a2="+std::to_string(c.r[6])+" a3="+std::to_string(c.r[7]);return snapshot();
         }
         if(!mapped(c.pc,4)){out.stop=IopStartResult::Stop::bus;out.detail="PC outside loaded modules";return snapshot();}
         auto s=c.step(read,write);if(s!=IopCpu::Stop::none){out.stop=s==IopCpu::Stop::bus?IopStartResult::Stop::bus:IopStartResult::Stop::opcode;if(s==IopCpu::Stop::bus)out.detail=std::string(last_bus_write?"write":"read")+" address="+std::to_string(last_bus_address)+" width="+std::to_string(last_bus_width)+" value="+std::to_string(last_bus_value)+" spu0madr="+std::to_string(spu_dma[0][0])+" bcr="+std::to_string(spu_dma[0][1]);else out.detail="opcode="+std::to_string(read(c.pc,4));return snapshot();}

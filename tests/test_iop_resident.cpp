@@ -130,5 +130,20 @@ int main(){
     put(hf.bytes,12,jal(hf.base+0x70));put(hf.bytes,16,0);put(hf.bytes,20,0x02000008);put(hf.bytes,24,0);
     hf.imports.emplace(hf.base+0x70,IopImport{"sysmem",0x101,5});
     x=alloc.load(hf,ram,{},100000,&heap);check(x.stop==IopStartResult::Stop::returned&&x.result==0&&!heap.count(0x10300)&&!alloc.owns_allocation(0x10300));
+    // A timer runs guest code, updates the compare period and returns cleanly.
+    IopMachine tm;IopImage ti;ti.base=ti.entry=0x51000;ti.name="timer";ti.bytes.resize(0x200);
+    auto tiw=[&](U off,U v){put(ti.bytes,off,v);};
+    auto tim=[&](U off,U ord){ti.imports.emplace(ti.base+off,IopImport{"timrman",0x101,std::uint16_t(ord)});};
+    tim(0x100,4);tim(0x104,20);tim(0x108,22);tim(0x10c,23);
+    tiw(0,0x03e08021);tiw(4,0x24040001);tiw(8,0x24050020);tiw(12,0x24060100);tiw(16,jal(ti.base+0x100));tiw(20,0);tiw(24,0x00408821);
+    tiw(28,0x02202021);tiw(32,0x24050004);tiw(36,0x3c060005);tiw(40,0x34c61080);tiw(44,0x24070000);tiw(48,jal(ti.base+0x104));tiw(52,0);
+    tiw(56,0x02202021);tiw(60,0x24050001);tiw(64,0x24060000);tiw(68,0x24070100);tiw(72,jal(ti.base+0x108));tiw(76,0);
+    tiw(80,0x02202021);tiw(84,jal(ti.base+0x10c));tiw(88,0);tiw(92,0x02000008);tiw(96,0x24020000);
+    tiw(0x80,0x3c080005);tiw(0x84,0x35081180);tiw(0x88,0x8d090000);tiw(0x8c,0);tiw(0x90,0x25290001);tiw(0x94,0xad090000);tiw(0x98,0x03e00008);tiw(0x9c,0x24020008);
+    x=tm.load(ti,ram);check(x.stop==IopStartResult::Stop::returned&&x.result==0);
+    std::string timer_error;tm.tick_timers(1000);check(!tm.timer_pending());tm.tick_timers(24);check(tm.timer_pending());
+    check(tm.on_timer(ram,timer_error)&&ram[0x51180]==1&&!tm.timer_pending());tm.tick_timers(2000);check(!tm.timer_pending());tm.tick_timers(48);check(tm.timer_pending());
+    check(tm.on_timer(ram,timer_error)&&ram[0x51180]==2);
+    IopSync sw(0x1c0000,0x1f0000,0x20000,0);sw.cpu().r[31]=0x20010;check(sw.wake_thread(1)==0);sw.sleep_thread();check(sw.schedule()&&sw.cpu().pc==0x20010&&sw.threads[1].wakeup==0);sw.cpu().r[31]=0x20020;sw.sleep_thread();check(!sw.schedule()&&sw.thread_status(1)[9]==1);check(sw.wake_thread(1)==0&&sw.schedule()&&sw.cpu().pc==0x20020);
     std::cout<<"IOP event/semaphore scheduler, resident linking and guest RPC callback checks passed\n";
 }

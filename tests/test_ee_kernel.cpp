@@ -118,5 +118,11 @@ int main(){
     word(m,0x3000,0x3010);const std::uint8_t msg[]={'a','b','c',0};m.write(0x3010,msg,4);
     check(call(0x7c,0x10,0x3000)==KernelResult::handled&&explicit_k.debug_log=="abc"&&c.gpr[2].lo==1);
     check(call(0x7c,0x11,0x3000)==KernelResult::unsupported);
+    // SetVSyncFlag validates both pointers and writes at vertical blank.
+    EeKernel vk(0x6000);EeCpu vc;vc.pc=0x5000;word(m,vc.pc,12);vc.gpr[3].lo=0x73;vc.gpr[4].lo=0x3001;vc.gpr[5].lo=0x3018;
+    check(handle_syscall(vk,vc,m)==KernelResult::invalid);vc.gpr[4].lo=0x3000;check(handle_syscall(vk,vc,m)==KernelResult::handled);
+    word(m,0x3000,0);word(m,vc.pc,0x08001401);word(m,vc.pc+4,0);m.gs().set_crt(0,2,0);
+    for(unsigned i=0;i<4428000;++i)check(kernel_step(vk,vc,m).stop==Stop::none);
+    check(m.read32(0x3000)==1&&m.read32(0x3018)==std::uint32_t(m.gs().read(0x12001000)));
     std::cout<<"Kernel diagnostic tests passed\n";
 }

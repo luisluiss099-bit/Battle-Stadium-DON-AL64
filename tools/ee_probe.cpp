@@ -9,7 +9,7 @@ int main(int argc,char**argv){
     if(argc!=2&&argc!=3){std::cerr<<"usage: ee_probe local.iso-or-elf [max_steps]\n";return 2;}
     try{
         unsigned long count=argc==3?std::stoul(argv[2]):1000;
-        if(!count||count>100000000)throw std::invalid_argument("max_steps outside 1..100000000");
+        if(!count||count>500000000)throw std::invalid_argument("max_steps outside 1..500000000");
         std::ifstream f(argv[1],std::ios::binary);if(!f)throw std::runtime_error("cannot open ELF");
         auto read=[&](std::uint64_t off,std::uint8_t* dst,std::size_t n){f.clear();f.seekg(off);if(!f.read(reinterpret_cast<char*>(dst),n))throw std::runtime_error("Short read");};
         auto image=al64::load_elf(al64::read_game_elf(read));al64::EeCpu cpu;cpu.pc=image.entry;
@@ -45,7 +45,7 @@ int main(int argc,char**argv){
                 return 1;
             }
         }
-        std::cout<<"step budget reached: "<<count<<" pc=0x"<<std::hex<<cpu.pc<<" idle="<<kernel.idle<<" irq="<<kernel.irq_active<<" cop0="<<cpu.cop0_status<<"\n";
+        std::cout<<"step budget reached: "<<count<<" pc=0x"<<std::hex<<cpu.pc<<" idle="<<kernel.idle<<" irq="<<kernel.irq_active<<" cop0="<<cpu.cop0_status<<" word="<<image.memory.read32(cpu.pc)<<"\n";
         for(auto& t:kernel.threads)if(t.used)std::cout<<"thread "<<(&t-kernel.threads.data())<<" state "<<int(t.state)<<" suspended "<<t.suspended<<" priority "<<t.priority<<" pc "<<t.context.pc<<" sem "<<t.waiting_sema<<"\n";
         for(unsigned i=0;i<4;++i){auto base=0x10000000+0x800*i;std::cout<<"timer "<<i<<" count "<<image.memory.read32(base)<<" mode "<<image.memory.read32(base+0x10)<<" cmp "<<image.memory.read32(base+0x20)<<"\n";}
         std::cout<<"intc "<<image.memory.read32(0x1000f000)<<" mask "<<image.memory.read32(0x1000f010)<<"\n";

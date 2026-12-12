@@ -207,6 +207,14 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
     ee_receive_=new_receive;rpc_ready_=new_rpc;reply_=std::move(response);
     return ++last_dma_;
 }
+bool IopServices::tick(EeMemory& ee){
+    if(!machine_)return true;
+    if(++timer_phase_!=8)return true;timer_phase_=0;machine_->tick_timers(1);
+    if(!machine_->timer_pending())return true;
+    auto machine=*machine_;auto ram=ram_;auto alloc=allocations_;
+    if(!machine.on_timer(ram,last_error_,&alloc)||!machine.flush_dma(ee))return false;
+    machine_=std::move(machine);ram_=std::move(ram);allocations_=std::move(alloc);return true;
+}
 bool IopServices::on_vblank(EeMemory& ee,unsigned end){
     if(!machine_||!machine_->has_vblank(end))return true;
     auto machine=*machine_;auto ram=ram_;auto alloc=allocations_;

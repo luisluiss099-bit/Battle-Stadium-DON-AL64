@@ -226,6 +226,11 @@ StepResult step(EeCpu& c,EeMemory& m){
                 const auto sw=[](U32 v){return std::int64_t(v)-(v&0x80000000u?0x100000000LL:0);};
                 U64 product=fn==0x18?U64(sw(U32(a))*sw(U32(b))):U64(U32(a))*U32(b);
                 c.lo1=sx32(U32(product));c.hi1=sx32(U32(product>>32));put(rd,c.lo1);
+            }else if((fn==0x1a||fn==0x1b)&&!sa&&!rd){
+                const U32 x=U32(a),y=U32(b);U32 q=0,r=0;
+                if(fn==0x1b){q=y?x/y:0xffffffffu;r=y?x%y:x;}
+                else{const auto sw=[](U32 v){return std::int64_t(v)-(v&0x80000000u?0x100000000LL:0);};q=y?U32(sw(x)/sw(y)):(x&0x80000000u?1u:0xffffffffu);r=y?U32(sw(x)%sw(y)):x;}
+                c.lo1=sx32(q);c.hi1=sx32(r);
             }else if((fn==0x10||fn==0x12)&&!rs&&!rt&&!sa)put(rd,fn==0x10?c.hi1:c.lo1);
             else if(fn==0x28&&sa==0x10){
                 const auto h=satpair(c.gpr[rs].hi,c.gpr[rt].hi);
