@@ -84,6 +84,10 @@ int main(){
     pair(64|(1ULL<<14)|(1ULL<<26)|(1ULL<<30)|(1ULL<<34)|(1ULL<<35),6);pair(0x113,0);pair(0x80808080,1);
     pair(0,3);pair(0,5);pair(32,3);pair(64,5);pair(32ULL<<16,3);pair(64ULL<<16,5);
     textured.gif_packet(p.data(),p.size()/16);check(textured.framebuffer_pixel(0,1,0,0)==0x80111111&&textured.framebuffer_pixel(0,1,2,0)==0x80222222&&textured.framebuffer_pixel(0,1,0,2)==0x80333333);
+    // Textured sprite retains first vertex UV, uses the second vertex color and depth.
+    p.clear();pair((1ULL<<60)|0x8007,14);pair(0x116,0);pair(0x80808080,1);pair(0,3);pair(64|(0ULL<<16),5);pair(32|(32ULL<<16),3);pair(64ULL<<16,5);pair(0,0x7f);
+    textured.gif_packet(p.data(),p.size()/16);
+    check(textured.framebuffer_pixel(0,1,0,0)==0x80222222&&textured.framebuffer_pixel(0,1,3,0)==0x80111111&&textured.framebuffer_pixel(0,1,0,3)==0x80444444&&textured.framebuffer_pixel(0,1,3,3)==0x80333333);
     // Alpha NEVER with RGB_ONLY preserves destination alpha and depth.
     p.clear();pair((1ULL<<60)|0x8006,14);pair(0x3001,0x47);pair(1,0x4e);pair(6,0);pair(0x20123456,1);pair(0,5);pair(16|(16ULL<<16)|(42ULL<<32),5);
     textured.gif_packet(p.data(),p.size()/16);check(textured.framebuffer_pixel(0,1,0,0)==0x80123456&&textured.depth_pixel(1,1,0,0,0)==0);

@@ -19,6 +19,7 @@ class EeGs {
     std::vector<U> vram_=std::vector<U>(1u<<20,0);
     std::array<Q,128> regs_{};
     Q vertex_=0;bool have_vertex_=false;
+    Q sprite_st_=0,sprite_uv_=0;U sprite_q_=0;
     U packed_q_=0x3f800000;
     struct Transfer {U base=0,bw=0,fmt=0,x=0,y=0,w=0,h=0,index=0,partial=0,used=0;bool active=false;} transfer_;
     struct Vertex {Q xyz;U rgba;Q st,uv;U q;};
@@ -126,17 +127,26 @@ class EeGs {
     }
     void sprite(Q a,Q b){
         Q prim=regs_[0];if(!(regs_[0x1a]&1))prim=(prim&7)|(regs_[0x1b]&0x7f8);
-        if((prim&7)!=6||(prim&0xf0))throw std::out_of_range("unsupported GS primitive attributes");
+        if((prim&7)!=6||(prim&0xa0))throw std::out_of_range("unsupported GS sprite attributes prim="+std::to_string(prim));
         U ctx=(prim>>9)&1;Q frame=regs_[0x4c + ctx],zbuf=regs_[0x4e + ctx],off=regs_[0x18 + ctx],sc=regs_[0x40 + ctx],test=regs_[0x47 + ctx];
         U bw=(frame>>16)&63,fmt=(frame>>24)&63,zfmt=(zbuf>>24)&15;
         if(!bw||fmt>1||(zfmt>1&&!z16(zfmt)))throw std::out_of_range("unsupported GS sprite format/test frame="+std::to_string(frame)+" zbuf="+std::to_string(zbuf)+" test="+std::to_string(test)+" prim="+std::to_string(prim));
         int ox=off&65535,oy=(off>>32)&65535;
         auto ceil16=[](int n){return n>=0?(n+15)/16:n/16;};
-        int x0=std::max(int(sc&2047),ceil16(int(a&65535)-ox)),x1=std::min(int((sc>>16)&2047)+1,ceil16(int(b&65535)-ox));
-        int y0=std::max(int((sc>>32)&2047),ceil16(int((a>>16)&65535)-oy)),y1=std::min(int((sc>>48)&2047)+1,ceil16(int((b>>16)&65535)-oy));
-        U color=U(regs_[1]),z=U(b>>32),zmask=depth_mask(zfmt);
+        int ax=int(a&65535)-ox,ay=int((a>>16)&65535)-oy,bx=int(b&65535)-ox,by=int((b>>16)&65535)-oy;
+        if(ax==bx||ay==by)return;
+        int x0=std::max(int(sc&2047),ceil16(std::min(ax,bx))),x1=std::min(int((sc>>16)&2047)+1,ceil16(std::max(ax,bx)));
+        int y0=std::max(int((sc>>32)&2047),ceil16(std::min(ay,by))),y1=std::min(int((sc>>48)&2047)+1,ceil16(std::max(ay,by)));
+        const U color=U(regs_[1]),z=U(b>>32),zmask=depth_mask(zfmt);
+        const bool fixed=prim&0x100;
+        const double s0=fixed?double(sprite_uv_&0x3fff)/16:float_value(U(sprite_st_)),t0=fixed?double((sprite_uv_>>16)&0x3fff)/16:float_value(U(sprite_st_>>32));
+        const double s1=fixed?double(regs_[3]&0x3fff)/16:float_value(U(regs_[2])),t1=fixed?double((regs_[3]>>16)&0x3fff)/16:float_value(U(regs_[2]>>32));
+        const double q=float_value(U(regs_[1]>>32));
+        if((prim&0x10)&&!fixed&&(!q||float_value(sprite_q_)!=q))throw std::out_of_range("unsupported GS sprite STQ varying/zero Q");
         for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
-            write_fragment(prim,ctx,frame,zbuf,test,bw,fmt,zfmt,x,y,color,z&zmask);
+            U pixel=color;
+            if(prim&0x10){double s=s0+(s1-s0)*double(x*16+8-ax)/(bx-ax),t=t0+(t1-t0)*double(y*16+8-ay)/(by-ay);pixel=sample_texture(ctx,prim,color,s,t,q);}
+            write_fragment(prim,ctx,frame,zbuf,test,bw,fmt,zfmt,x,y,pixel,z&zmask);
         }
     }
     // Approximate pixel-center/top-left rasterization in 12.4 fixed point.
@@ -202,7 +212,7 @@ class EeGs {
             if(p==3)triangle_count_=0;else{if(p==4)triangle_[0]=triangle_[1];triangle_[1]=triangle_[2];triangle_count_=2;}
         }return;}
         if(p!=6)throw std::out_of_range("unsupported GS primitive");
-        if(!have_vertex_){vertex_=value;have_vertex_=true;}else{if(draw)sprite(vertex_,value);have_vertex_=false;}
+        if(!have_vertex_){vertex_=value;sprite_st_=regs_[2];sprite_uv_=regs_[3];sprite_q_=U(regs_[1]>>32);have_vertex_=true;}else{if(draw)sprite(vertex_,value);have_vertex_=false;}
     }
     void ad(U reg,Q value){
         switch(reg){
