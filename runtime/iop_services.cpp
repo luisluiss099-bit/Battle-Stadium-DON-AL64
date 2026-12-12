@@ -100,7 +100,7 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
         switch(sid){case 0x80000006u:if(!loadfile_version_)return {};server=0x2700;buff=0x4000;break;case 0x8000059cu:server=0x2600;buff=0x3800;break;case 0x80000595u:server=0x2500;buff=0x3600;break;case 0x80000597u:server=0x2400;buff=0x3400;break;case 0x80000593u:server=0x2300;buff=0x3300;break;case 0x80000592u:server=0x2000;buff=0x3000;break;
             case 0x8000059au:server=0x2100;buff=0x3100;break;
             case 0x80000003u:server=0x2200;buff=0x3200;break;
-            default:return {};}
+            default:{if(!machine_)return {};auto binding=machine_->binding(sid);if(!binding)return {};server=binding->server;buff=binding->buffer;break;}}
         if(sid!=0x80000003u&&!disc_)return {};
         response.resize(64);put(response,0,64);put(response,8,0x80000008u);
         for(unsigned i=16;i<=28;i+=4)put(response,i,get(cmd.data,i));
@@ -108,10 +108,12 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
     }else if(cid==0x8000000au){
         if(!rpc_ready_||!ee_receive_||psize<56)return {};
         const U fno=get(cmd.data,32),send=get(cmd.data,36),recv=physical(get(cmd.data,40)),n=get(cmd.data,44),rmode=get(cmd.data,48),server=get(cmd.data,52);
-        if(!rmode||(n&&!recv)||n>64||!range(recv,n,ee_ram_size)||send!=dsize)return {};
+        if(!rmode||(n&&!recv)||n>65536||!range(recv,n,ee_ram_size)||send!=dsize)return {};
         const Bytes empty;const Bytes& data=count==2?tx[0].data:empty;
         U buff=server==0x2000?0x3000:server==0x2100?0x3100:server==0x2200?0x3200:server==0x2300?0x3300:server==0x2400?0x3400:server==0x2500?0x3600:server==0x2600?0x3800:server==0x2700?0x4000:0;
-        if(!buff||(send&&(count!=2||tx[0].dest!=buff)))return {};
+        auto dynamic=machine_?machine_->server_binding(server):std::nullopt;
+        if(!buff&&dynamic)buff=dynamic->buffer;
+        if(!buff||(!dynamic&&n>64)||(send&&(count!=2||tx[0].dest!=buff)))return {};
         Bytes result(n);
         if(server==0x2000&&disc_&&fno==0&&send==4&&n>=4){
             U mode=get(data,0);if(mode!=0&&mode!=1&&mode!=5)return {};
@@ -191,13 +193,19 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
                 machine_=std::move(machine);ram_=std::move(ram);allocations_=std::move(alloc);
                 const U id=next_module_id_++;resident_modules_.emplace(base,id);put(result,0,id);put(result,4,startup.result);
             }catch(const std::exception& e){last_error_=e.what();return {};}
+        }else if(dynamic){
+            auto machine=*machine_;auto ram=ram_;
+            auto bytes=machine.invoke(server,fno,data,send,n,ram,last_error_);if(!bytes)return {};
+            result=std::move(*bytes);machine_=std::move(machine);ram_=std::move(ram);
         }else return {};
         if(n)ee.write(recv,result.data(),n);
         response.resize(64);put(response,0,64);put(response,8,0x80000008u);
         for(unsigned i=16;i<=28;i+=4)put(response,i,get(cmd.data,i));
         put(response,32,cid);put(response,36,server);
     }else return {}; // unimplemented RPCs and reset explicitly stop
-    for(auto& t:tx)std::copy(t.data.begin(),t.data.end(),ram_.begin()+t.dest);
+    // The resident callback may have modified its request buffer; do not
+    // overwrite those writes with the original payload on completion.
+    for(auto& t:tx)if(t.dest==mailbox||cid!=0x8000000au||!machine_||!machine_->server_binding(get(cmd.data,52)))std::copy(t.data.begin(),t.data.end(),ram_.begin()+t.dest);
     ee_receive_=new_receive;rpc_ready_=new_rpc;reply_=std::move(response);
     return ++last_dma_;
 }

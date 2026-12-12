@@ -9,7 +9,7 @@ namespace al64 {
 class IopSync {
 public:
     using U=std::uint32_t;
-    enum class State {free,dormant,ready,running,event,sema,finished};
+    enum class State {free,dormant,ready,running,event,sema,rpc,finished};
     struct Thread {IopCpu cpu{};State state=State::free;U entry=0,sp=0,gp=0,priority=0,id=0,bits=0,mode=0,out=0;std::uint64_t ticket=0;};
     struct Event {bool used=false;U attr=0,bits=0;};
     struct Sema {bool used=false;U attr=0,count=0,max=0;};
@@ -67,12 +67,17 @@ public:
         for(U i=1;i<threads.size();++i){auto& t=threads[i];if(t.state!=State::sema||t.id!=id)continue;if(!best||(s.attr&&t.priority<threads[best].priority)||((!s.attr||t.priority==threads[best].priority)&&t.ticket<threads[best].ticket))best=i;}
         if(best)ready(threads[best]);else{require(s.count<s.max);++s.count;}
     }
+    void park_rpc(U queue){auto& t=threads[current];t.id=queue;t.state=State::rpc;}
+    void resume_rpc(U tid,U entry,U fno,U buffer,U length,U return_address){
+        require(tid>1&&tid<threads.size()&&threads[tid].state==State::rpc);
+        auto& t=threads[tid];t.cpu.pc=entry;t.cpu.delay=false;t.cpu.load_reg=0;t.cpu.r[4]=fno;t.cpu.r[5]=buffer;t.cpu.r[6]=length;t.cpu.r[31]=return_address;ready(t);
+    }
     void finish(){threads[current].state=State::finished;}
     bool schedule(bool allow_preempt=true){
         U next=0;for(U i=1;i<threads.size();++i){auto& t=threads[i];if(t.state==State::ready&&(!next||t.priority<threads[next].priority||(t.priority==threads[next].priority&&t.ticket<threads[next].ticket)))next=i;}
         auto& cur=threads[current];if(cur.state==State::running){if(!allow_preempt||!next||threads[next].priority>=cur.priority)return true;ready(cur);}
         if(!next)return false;current=next;threads[next].state=State::running;return true;
     }
-    U waiting()const{U n=0;for(auto& t:threads)if(t.state==State::event||t.state==State::sema)++n;return n;}
+    U waiting()const{U n=0;for(auto& t:threads)if(t.state==State::event||t.state==State::sema||t.state==State::rpc)++n;return n;}
 };
 }

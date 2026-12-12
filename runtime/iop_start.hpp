@@ -2,9 +2,10 @@
 #include "iop_cpu.hpp"
 #include "iop_irx.hpp"
 #include "iop_sync.hpp"
+#include <optional>
 namespace al64 {
 struct IopStartResult {
-    enum class Stop {returned,import,bus,opcode,budget,quiescent,blocked};
+    enum class Stop {returned,import,bus,opcode,budget,quiescent,blocked,rpc_done};
     Stop stop=Stop::budget;
     std::uint32_t pc=0, steps=0, result=0, sio2_control=0, waiting=0;
     std::string detail;
@@ -19,7 +20,14 @@ class IopMachine {
     std::array<U,16> dma_priority{};
     std::array<bool,16> dma_enabled{};
     IopSync sync;
-    bool intr_enabled=true,started=false,sif_initialized=false;
+    bool intr_enabled=true,started=false,sif_initialized=false,rpc_initialized=false;
+    struct Queue {U tid=0,head=0;};
+    struct Server {U sid=0,addr=0,func=0,buf=0,queue=0;};
+    struct ActiveRpc {U tid,queue;IopCpu saved;};
+    std::map<U,Queue> queues;
+    std::map<U,Server> servers;
+    std::optional<ActiveRpc> active_rpc;
+    static constexpr U rpc_return=0xffffffe0u;
     U sio2_control=0,stack_bottom;
     std::map<U,IopImport> imports;
     std::map<std::string,Library> libraries;
@@ -28,6 +36,20 @@ class IopMachine {
 public:
     explicit IopMachine(U bottom=0x1c0000):sync(bottom,0x1f0000,0,0),stack_bottom(bottom){}
     void set_sif_initialized(bool enabled){sif_initialized=enabled;}
+    struct RpcBinding {U server,buffer;};
+    std::optional<RpcBinding> binding(U sid)const{for(const auto& [addr,srv]:servers)if(srv.sid==sid)return RpcBinding{addr,srv.buf};return {};}
+    std::optional<RpcBinding> server_binding(U addr)const{auto it=servers.find(addr);if(it==servers.end())return {};return RpcBinding{addr,it->second.buf};}
+    std::optional<std::vector<B>> invoke(U server,U fno,const std::vector<B>& data,U send,U receive,std::vector<B>& ram,std::string& error){
+        auto it=servers.find(server);
+        if(it==servers.end()||active_rpc||send>data.size()||send>65536||receive>65536||!mapped(it->second.buf,send)){error="invalid resident RPC bounds";return {};}
+        const auto& s=it->second;auto q=queues.find(s.queue);
+        if(q==queues.end()||sync.threads[q->second.tid].state!=IopSync::State::rpc){error="RPC queue not waiting";return {};}
+        const U tid=q->second.tid;active_rpc=ActiveRpc{tid,s.queue,sync.threads[tid].cpu};
+        std::copy_n(data.begin(),send,ram.begin()+s.buf);sync.resume_rpc(tid,s.func,fno,s.buf,send,rpc_return);
+        auto r=run(ram);
+        if(r.stop!=IopStartResult::Stop::rpc_done||active_rpc||(receive&&(!r.result||!mapped(r.result,receive)))){error="resident RPC stop="+std::to_string(int(r.stop))+" "+r.detail;return {};}
+        return receive?std::vector<B>(ram.begin()+r.result,ram.begin()+r.result+receive):std::vector<B>{};
+    }
     IopStartResult load(const IopImage& image,std::vector<B>& ram,const std::vector<B>& args={},unsigned limit=100000){
     IopStartResult out;
     const auto end=std::uint64_t(image.base)+image.bytes.size();
@@ -57,6 +79,10 @@ public:
             return snapshot();
         }
         auto& c=sync.cpu();out.pc=c.pc;
+        if(c.pc==rpc_return){
+            if(!active_rpc||active_rpc->tid!=sync.current||c.delay){out.stop=IopStartResult::Stop::bus;out.detail="invalid RPC return";return snapshot();}
+            out.result=c.r[2];c=active_rpc->saved;sync.park_rpc(active_rpc->queue);active_rpc.reset();out.stop=IopStartResult::Stop::rpc_done;return snapshot();
+        }
         if(c.pc==IopSync::return_pc){if(sync.current==1)out.result=c.r[2];sync.finish();if(!sync.schedule(intr_enabled)){out.waiting=sync.waiting();out.stop=sync.threads[1].state==IopSync::State::finished?(out.waiting?IopStartResult::Stop::quiescent:IopStartResult::Stop::returned):IopStartResult::Stop::blocked;return snapshot();}continue;}
         if(auto it=imports.find(c.pc);it!=imports.end()){
             const auto& imp=it->second;
@@ -89,6 +115,25 @@ public:
                         check(mapped(a,20)&&!(a&3)&&(read(a,4)==0x41c00000u||std::any_of(libraries.begin(),libraries.end(),[&](const auto& item){return item.second.table==a;})));
                         write(a+10,(read(a+10,2)&~6u)|(b&6u),2);complete(0);continue;
                     }else if(imp.library=="sifman"&&imp.ordinal==29){complete(sif_initialized?1:0);continue;
+                    }else if(imp.library=="sifcmd"){
+                        switch(imp.ordinal){
+                        case 14:check(sif_initialized&&a==0);rpc_initialized=true;complete(0);continue;
+                        case 19:{
+                            check(rpc_initialized&&b==sync.current&&b>1&&mapped(a,24)&&!(a&3)&&!queues.count(a));
+                            queues.emplace(a,Queue{b,0});for(unsigned j=0;j<6;++j)write(a+j*4,j==0?b:0,4);complete(a);continue;
+                        }
+                        case 17:{
+                            const U sp=c.r[29];check(sp<=0x1fffe0u&&sp>=stack_bottom&&!(sp&3));
+                            const U cf=read(sp+16,4),cb=read(sp+20,4),qd=read(sp+24,4);
+                            auto q=queues.find(qd);
+                            check(rpc_initialized&&!cf&&!cb&&q!=queues.end()&&q->second.tid==sync.current&&mapped(a,68)&&!(a&3)&&mapped(d,4)&&!(d&3)&&mapped(e,4)&&!(e&3)&&!servers.count(a)&&!binding(b));
+                            servers.emplace(a,Server{b,a,d,e,qd});
+                            const U words[]={b,d,e,0,0,0,0,0,0,0,0,0,0,0,q->second.head,0,qd};
+                            for(unsigned j=0;j<17;++j)write(a+j*4,words[j],4);
+                            q->second.head=a;write(qd+8,a,4);complete(0);continue;
+                        }
+                        case 22:{auto q=queues.find(a);check(q!=queues.end()&&q->second.tid==sync.current&&q->second.head);sync.park_rpc(a);continue;}
+                        }
                     }else if(imp.library=="thevent"){
                         switch(imp.ordinal){
                         case 4:complete(sync.create_event(read(a,4),read(a+8,4)));continue;
