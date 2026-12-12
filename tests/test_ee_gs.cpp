@@ -47,5 +47,13 @@ int main(){
     p.clear();pair((3ULL<<60)|(1ULL<<46)|(5ULL<<47)|0x8003,0x412);
     for(auto v:std::array<std::array<U,2>,3>{{{0,0},{4,0},{4,4}}}){pair(0,0x3f800000);pair(0xff|(0xffULL<<32),0xff|(0x80ULL<<32));pair(Q(v[0]*16)|(Q(v[1]*16)<<32),1ULL<<47);}
     f.gif_packet(p.data(),p.size()/16);check(f.framebuffer_pixel(0,1,3,0)==0x40404040);
+    // PSMZ16S depth-only sprite, as used by the original game; preserve color.
+    p.clear();pair((1ULL<<60)|0x8006,14);pair(0xffffffff00010000ULL,0x4c);pair(0x0a000001,0x4e);pair(0x3140a,0x47);pair(6,0);pair(0,5);pair(64|(64ULL<<16)|(0x1234ULL<<32),5);
+    f.gif_packet(p.data(),p.size()/16);
+    check(f.depth_pixel(1,1,0,0,10)==0x1234&&f.depth_pixel(1,1,3,3,10)==0x1234&&f.depth_pixel(1,1,4,3,10)==0&&f.framebuffer_pixel(0,1,0,0)==0x40404040);
+    p.clear();pair((1ULL<<60)|0x8005,14);pair(0x50000,0x47);pair(6,0);pair(0,5);pair(16|(16ULL<<16)|(0x1000ULL<<32),5);pair(0,0x7f);
+    f.gif_packet(p.data(),p.size()/16);check(f.depth_pixel(1,1,0,0,10)==0x1234);
+    p.clear();pair((1ULL<<60)|0x8003,14);pair(6,0);pair(0,5);pair(16|(16ULL<<16)|(0x2222ULL<<32),5);
+    f.gif_packet(p.data(),p.size()/16);check(f.depth_pixel(1,1,0,0,10)==0x2222&&f.depth_pixel(1,1,1,0,10)==0x1234);
     std::cout<<"GS sprite, DMA and triangle checks passed\n";
 }

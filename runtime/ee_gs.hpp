@@ -27,6 +27,24 @@ class EeGs {
         U col=((y&6)<<3)|((x&6)<<1)|((y&1)<<1)|(x&1);
         return (base*2048+((y>>5)*bw+(x>>6))*2048+block*64+col)&0xfffff;
     }
+    // 16-bit Z uses 64x64 pages, 16x8 blocks, and halfword columns.
+    static bool z16(U fmt){return fmt==2||fmt==10;}
+    static U depth_mask(U fmt){return z16(fmt)?0xffffu:fmt==1?0xffffffu:0xffffffffu;}
+    static U depth_half_address(U base,U bw,U x,U y,U fmt){
+        const U bx=(x>>4)&3,by=(y>>3)&7;
+        U block=fmt==10?((bx&1)<<1)|((bx&2)<<3)|(by&1)|((by&2)<<2)|(by&4):((bx&1)<<1)|((bx&2)<<2)|(by&1)|((by&2)<<1)|((by&4)<<2);
+        block^=24;
+        U col=((x&1)<<1)|((x&2)<<2)|((x&4)<<2)|((x&8)>>3)|((y&1)<<2)|((y&6)<<4);
+        return (base*4096+((y>>6)*bw+(x>>6))*4096+block*128+col)&0x1fffff;
+    }
+    U read_depth(U base,U bw,U x,U y,U fmt)const{
+        if(z16(fmt)){U a=depth_half_address(base,bw,x,y,fmt);return (vram_[a/2]>>((a&1)*16))&65535;}
+        return vram_[pixel_address(base,bw,x,y,true)]&depth_mask(fmt);
+    }
+    void write_depth(U base,U bw,U x,U y,U fmt,U depth){
+        if(z16(fmt)){U a=depth_half_address(base,bw,x,y,fmt),shift=(a&1)*16;auto& dst=vram_[a/2];dst=(dst&~(65535u<<shift))|((depth&65535)<<shift);}
+        else{auto& dst=vram_[pixel_address(base,bw,x,y,true)];U mask=depth_mask(fmt);dst=(dst&~mask)|(depth&mask);}
+    }
     U blend(U color,U dest,U ctx,U fmt)const{
         if((regs_[0x49]&1)&&!(color&0x80000000u))return color;
         Q alpha=regs_[0x42 + ctx];unsigned a=alpha&3,b=(alpha>>2)&3,c=(alpha>>4)&3,d=(alpha>>6)&3;
@@ -43,18 +61,18 @@ class EeGs {
         if((prim&7)!=6||(prim&0xf0))throw std::out_of_range("unsupported GS primitive attributes");
         U ctx=(prim>>9)&1;Q frame=regs_[0x4c + ctx],zbuf=regs_[0x4e + ctx],off=regs_[0x18 + ctx],sc=regs_[0x40 + ctx],test=regs_[0x47 + ctx];
         U bw=(frame>>16)&63,fmt=(frame>>24)&63,zfmt=(zbuf>>24)&15;
-        if(!bw||fmt>1||(zfmt>1&&(!(zbuf&(1ULL<<32))||((test>>17)&3)!=1))||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS sprite format/test");
+        if(!bw||fmt>1||(zfmt>1&&!z16(zfmt))||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS sprite format/test frame="+std::to_string(frame)+" zbuf="+std::to_string(zbuf)+" test="+std::to_string(test)+" prim="+std::to_string(prim));
         int ox=off&65535,oy=(off>>32)&65535;
         auto ceil16=[](int n){return n>=0?(n+15)/16:n/16;};
         int x0=std::max(int(sc&2047),ceil16(int(a&65535)-ox)),x1=std::min(int((sc>>16)&2047)+1,ceil16(int(b&65535)-ox));
         int y0=std::max(int((sc>>32)&2047),ceil16(int((a>>16)&65535)-oy)),y1=std::min(int((sc>>48)&2047)+1,ceil16(int((b>>16)&65535)-oy));
-        U color=U(regs_[1]),mask=U(frame>>32)|(fmt==1?0xff000000u:0),z=U(b>>32),zmask=zfmt==1?0xffffffu:0xffffffffu;
+        U color=U(regs_[1]),mask=U(frame>>32)|(fmt==1?0xff000000u:0),z=U(b>>32),zmask=depth_mask(zfmt);
         for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
-            U zi=pixel_address(zbuf&511,bw,x,y,true),fi=pixel_address(frame&511,bw,x,y,false);
-            U zt=(test>>17)&3,old=zt>1?vram_[zi]&zmask:0,depth=z&zmask;
+            U fi=pixel_address(frame&511,bw,x,y,false);
+            U zt=(test>>17)&3,old=zt>1?read_depth(zbuf&511,bw,x,y,zfmt):0,depth=z&zmask;
             if(!zt||(zt==2&&depth<old)||(zt==3&&depth<=old))continue;
             vram_[fi]=(vram_[fi]&mask)|((color|((regs_[0x4a + ctx]&1)?0x80000000u:0u))&~mask);
-            if(!(zbuf&(1ULL<<32)))vram_[zi]=(vram_[zi]&~zmask)|depth;
+            if(!(zbuf&(1ULL<<32)))write_depth(zbuf&511,bw,x,y,zfmt,depth);
         }
     }
     // Approximate pixel-center/top-left rasterization in 12.4 fixed point.
@@ -64,7 +82,7 @@ class EeGs {
         if((prim&7)<3||(prim&7)>5||(prim&0xb0))throw std::out_of_range("unsupported GS triangle attributes");
         const U ctx=(prim>>9)&1;const Q frame=regs_[0x4c + ctx],zbuf=regs_[0x4e + ctx],off=regs_[0x18 + ctx],sc=regs_[0x40 + ctx],test=regs_[0x47 + ctx];
         const U bw=(frame>>16)&63,fmt=(frame>>24)&63,zfmt=(zbuf>>24)&15;
-        if(!bw||fmt>1||(zfmt>1&&(!(zbuf&(1ULL<<32))||((test>>17)&3)!=1))||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS triangle format/test");
+        if(!bw||fmt>1||(zfmt>1&&!z16(zfmt))||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS triangle format/test");
         struct P{int x,y;U z,c;};
         std::array<P,3> v{};
         for(unsigned i=0;i<3;++i){const auto& t=triangle_[i];v[i]={int(t.xyz&65535)-int(off&65535),int((t.xyz>>16)&65535)-int((off>>32)&65535),U(t.xyz>>32),t.rgba};}
@@ -80,7 +98,7 @@ class EeGs {
         const int x1=std::min(int((sc>>16)&2047),std::max({v[0].x,v[1].x,v[2].x})/16+1);
         const int y0=std::max(int((sc>>32)&2047),std::min({v[0].y,v[1].y,v[2].y})/16-1);
         const int y1=std::min(int((sc>>48)&2047),std::max({v[0].y,v[1].y,v[2].y})/16+1);
-        const U mask=U(frame>>32)|(fmt==1?0xff000000u:0),zmask=zfmt==1?0xffffffu:0xffffffffu,zt=(test>>17)&3;
+        const U mask=U(frame>>32)|(fmt==1?0xff000000u:0),zmask=depth_mask(zfmt),zt=(test>>17)&3;
         if(!zt)return;
         for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x){
             const int px=x*16+8,py=y*16+8;
@@ -88,14 +106,14 @@ class EeGs {
             if(a<0||b<0||c<0||(!a&&!tl0)||(!b&&!tl1)||(!c&&!tl2))continue;
             auto mix=[&](U i,U j,U k){const double val=(double(a)*i+double(b)*j+double(c)*k)/double(area);return U(std::max(0.0,std::min(4294967295.0,val)));};
             const U depth=mix(v[0].z,v[1].z,v[2].z)&zmask;
-            const U zi=pixel_address(zbuf&511,bw,x,y,true),fi=pixel_address(frame&511,bw,x,y,false);
-            const U old=zt>1?vram_[zi]&zmask:0;
+            const U fi=pixel_address(frame&511,bw,x,y,false);
+            const U old=zt>1?read_depth(zbuf&511,bw,x,y,zfmt):0;
             if((zt==2&&depth<old)||(zt==3&&depth<=old))continue;
             U color=flat;
             if(prim&8){color=0;for(unsigned sh=0;sh<32;sh+=8)color|=(mix((v[0].c>>sh)&255,(v[1].c>>sh)&255,(v[2].c>>sh)&255)&255)<<sh;}
             if(prim&0x40)color=blend(color,vram_[fi],ctx,fmt);
             vram_[fi]=(vram_[fi]&mask)|((color|((regs_[0x4a + ctx]&1)?0x80000000u:0u))&~mask);
-            if(!(zbuf&(1ULL<<32)))vram_[zi]=(vram_[zi]&~zmask)|depth;
+            if(!(zbuf&(1ULL<<32)))write_depth(zbuf&511,bw,x,y,zfmt,depth);
         }
     }
     void vertex(Q value,bool draw){
@@ -152,6 +170,7 @@ class EeGs {
     }
 public:
     void gif_packet(const std::uint8_t* p,std::size_t qwc){EeGs next=*this;next.parse(p,qwc);*this=std::move(next);}
+    U depth_pixel(U base,U bw,U x,U y,U fmt)const{return read_depth(base,bw,x,y,fmt);}
     Q drawing_register(U reg)const{return regs_.at(reg);}
     U framebuffer_pixel(U base,U bw,U x,U y)const{return vram_[pixel_address(base,bw,x,y,false)];}
     static bool handles(U a){U p=a&~7u;return (p>=0x12000000u&&p<=0x120000e0u&&!(p&15))||p==0x12001000u||p==0x12001010u||p==0x12001040u||p==0x12001080u;}

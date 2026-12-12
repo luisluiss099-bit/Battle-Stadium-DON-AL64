@@ -158,3 +158,7 @@ Added a bounded synchronous VU1 micro interpreter (integer/vector memory ops, ba
 ### First original VU1 graphics submissions
 
 GS accepts PACKED STQ/UV/XYZF2 and ADC/no-draw vertex kicks, untextured triangle fans/strips and triangle alpha blending. Local original ISO now passes the initial MSCALF/XGKICK packet and reaches 307,363,200 runtime iterations, stopping at EE PC 0x2d3e60 with unsupported GS sprite format/test. All 14 CTest and five Python tests pass locally, including synthetic fan, blend and ADC checks. No original frame displayed; 50,403 mixed audio frames remain silent. Rendering/flags/timing remain approximate; textures, Android gameplay, controls and static recompilation remain incomplete. No game data committed. References: https://psi-rockin.github.io/ps2tek/ and https://israpps.github.io/ps2sdk/gif__tags_8h.html .
+
+### 16-bit depth buffer checkpoint
+
+Original sprite uses FRAME 0xffffffff000a0000, ZBUF 0x0a000118 and TEST 0x3140a (color write fully masked, PSMZ16S). Added halfword-swizzled PSMZ16/PSMZ16S reads/writes for sprites and triangles, preserving adjacent halfwords and framebuffer masks. Original ISO passes the former GS stop and reaches 401,450,401 runtime iterations, then faults attempting unaligned EE PC 0x1. 66,568 mixed audio frames are silent. All 14 CTest and five Python suites pass locally. Still no original visible frame or playable build. Reference: https://psi-rockin.github.io/ps2tek/ .
