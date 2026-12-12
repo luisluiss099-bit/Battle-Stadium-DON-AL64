@@ -41,6 +41,7 @@ int main(int argc,char**argv){
                 }
                 for(unsigned r=0;r<32;++r)std::cout<<"r"<<std::dec<<r<<"=0x"<<std::hex<<cpu.gpr[r].lo<<" "<<(r%4==3?"\n":"");
                 std::cout<<"hi=0x"<<cpu.hi<<" lo=0x"<<cpu.lo<<"\n";
+                if(kernel.iop&&!kernel.iop->last_error().empty())std::cout<<kernel.iop->last_error()<<"\n";
                 return 1;
             }
         }

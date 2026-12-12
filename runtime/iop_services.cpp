@@ -1,4 +1,5 @@
 #include "iop_services.hpp"
+#include "iop_start.hpp"
 #include <algorithm>
 #include <array>
 namespace al64 {
@@ -37,7 +38,7 @@ bool IopServices::read_sectors(U lba,U count,U destination){
     std::copy(data.begin(),data.end(),ram_.begin()+destination);return true;
 }
 std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
-    descriptors=physical(descriptors);
+    last_error_.clear();descriptors=physical(descriptors);
     if(reboot_ticks_||!count||count>2||(descriptors&3)||!range(descriptors,count*16,ee_ram_size)||last_dma_==0x7fffffffu)return {};
     struct Transfer {U dest,attr;Bytes data;};std::vector<Transfer> tx;
     for(U i=0;i<count;++i){U p=descriptors+i*16,src=physical(ee.read32(p)),dst=ee.read32(p+4),n=ee.read32(p+8),attr=ee.read32(p+12);
@@ -77,6 +78,12 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
                 auto it=std::find_if(modules.begin(),modules.end(),[&](const auto& e){return e.name==name;});
                 if(it==modules.end()||it->size<52||get(data,it->offset)!=0x464c457fu)return {};
             }
+            const auto loadfile=std::find_if(modules.begin(),modules.end(),[](const auto& e){return e.name=="LOADFILE";});
+            const std::string marker="PsIIloadfile";
+            auto end=data.begin()+loadfile->offset+loadfile->size;
+            auto mark=std::search(data.begin()+loadfile->offset,end,marker.begin(),marker.end());
+            loadfile_version_=0;
+            if(mark!=end&&end-mark>=16){auto ver=mark+marker.size();if(std::all_of(ver,ver+4,[](B v){return v>='0'&&v<='9';}))for(unsigned i=0;i<4;++i)loadfile_version_|=U(ver[i])<<(8*i);}
             boot_modules_=std::move(modules);
         }catch(const std::exception&){return {};}
         // Reset the native HLE services after validation. BOOTEND refers only
@@ -89,7 +96,7 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
         if(!rpc_ready_||count!=1||psize<36)return {};
         const U sid=get(cmd.data,32);
         U server=0,buff=0;
-        switch(sid){case 0x8000059cu:server=0x2600;buff=0x3800;break;case 0x80000595u:server=0x2500;buff=0x3600;break;case 0x80000597u:server=0x2400;buff=0x3400;break;case 0x80000593u:server=0x2300;buff=0x3300;break;case 0x80000592u:server=0x2000;buff=0x3000;break;
+        switch(sid){case 0x80000006u:if(!loadfile_version_)return {};server=0x2700;buff=0x4000;break;case 0x8000059cu:server=0x2600;buff=0x3800;break;case 0x80000595u:server=0x2500;buff=0x3600;break;case 0x80000597u:server=0x2400;buff=0x3400;break;case 0x80000593u:server=0x2300;buff=0x3300;break;case 0x80000592u:server=0x2000;buff=0x3000;break;
             case 0x8000059au:server=0x2100;buff=0x3100;break;
             case 0x80000003u:server=0x2200;buff=0x3200;break;
             default:return {};}
@@ -102,7 +109,7 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
         const U fno=get(cmd.data,32),send=get(cmd.data,36),recv=physical(get(cmd.data,40)),n=get(cmd.data,44),rmode=get(cmd.data,48),server=get(cmd.data,52);
         if(!rmode||(n&&!recv)||n>64||!range(recv,n,ee_ram_size)||send!=dsize)return {};
         const Bytes empty;const Bytes& data=count==2?tx[0].data:empty;
-        U buff=server==0x2000?0x3000:server==0x2100?0x3100:server==0x2200?0x3200:server==0x2300?0x3300:server==0x2400?0x3400:server==0x2500?0x3600:server==0x2600?0x3800:0;
+        U buff=server==0x2000?0x3000:server==0x2100?0x3100:server==0x2200?0x3200:server==0x2300?0x3300:server==0x2400?0x3400:server==0x2500?0x3600:server==0x2600?0x3800:server==0x2700?0x4000:0;
         if(!buff||(send&&(count!=2||tx[0].dest!=buff)))return {};
         Bytes result(n);
         if(server==0x2000&&disc_&&fno==0&&send==4&&n>=4){
@@ -110,6 +117,13 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
             cdvd_ready_=mode!=5;put(result,0,1);
             // Native service ABI version 0x100 (no extended commands advertised).
             if(n>=12){put(result,4,0x100);put(result,8,0x100);}
+        }else if(server==0x2700&&fno==0xff&&send==0&&n==4&&loadfile_version_){
+            put(result,0,loadfile_version_);
+        }else if(server==0x2700&&((fno==2&&send==12)||(fno==3&&(send==8||send==12)))&&n==4){
+            U addr=get(data,0),type=get(data,4);if(type>2)return {};U len=1u<<type;
+            if(addr<heap_start||!range(addr,len,heap_end)||(addr&(len-1)))return {};
+            if(fno==2){U val=get(data,8);for(U i=0;i<len;++i)ram_[addr+i]=B(val>>(8*i));}
+            else{U val=0;for(U i=0;i<len;++i)val|=U(ram_[addr+i])<<(8*i);put(result,0,val);}
         }else if(server==0x2300&&disc_&&fno==4&&send==0&&n==4){
             put(result,0,cdvd_error_);
         }else if(server==0x2300&&disc_&&fno==3&&send==0&&n==4){
@@ -151,6 +165,16 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
         else if(server==0x2200&&fno==4&&send==12&&n==4){put(result,0,allocate(get(data,0),get(data,4),get(data,8)));}
         else if(server==0x2200&&send==4&&n>=4&&(fno==1||fno==2)){
             put(result,0,fno==1?allocate(get(data,0)):(release(get(data,0))?0:0xffffffffu));
+        }else if(server==0x2700&&fno==6&&send==512&&n==8){
+            const U addr=get(data,0);auto it=allocations_.find(addr);
+            if(it==allocations_.end()){last_error_="LOADFILE: invalid module allocation";return {};}
+            try{
+                Bytes raw(ram_.begin()+addr,ram_.begin()+addr+it->second);
+                auto image=relocate_irx(raw,0x20000);auto startup=trial_iop_start(image);
+                last_error_="IRX "+image.name+" trial steps="+std::to_string(startup.steps)+" stop="+std::to_string(static_cast<int>(startup.stop))+" "+startup.detail;
+            }catch(const std::exception& e){last_error_=e.what();}
+            // Trial state is isolated; no module ID is returned or published.
+            return {};
         }else return {};
         if(n)ee.write(recv,result.data(),n);
         response.resize(64);put(response,0,64);put(response,8,0x80000008u);

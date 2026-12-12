@@ -5,7 +5,7 @@
 #include <map>
 namespace al64 {
 // Native HLE endpoint for a bounded subset of the SIF command protocol.
-// No original IOP instructions or BIOS are executed by this class.
+// Module startup trials execute in an isolated R3000A model; no resident IOP kernel.
 class IopServices {
     using U=std::uint32_t;
     static constexpr U mailbox=0x1000, heap_start=0x10000, heap_end=0x200000;
@@ -13,7 +13,8 @@ class IopServices {
     std::shared_ptr<const IsoDisc> disc_;
     U ee_receive_=0, last_dma_=0,reboot_ticks_=0;
     bool rpc_ready_=false,cdvd_ready_=false;
-    U media_mode_=0, cdvd_error_=0;
+    U media_mode_=0, cdvd_error_=0, loadfile_version_=0;
+    std::string last_error_;
     std::vector<RomEntry> boot_modules_;
     std::map<U,U> allocations_;
     std::vector<std::uint8_t> reply_;
@@ -26,6 +27,7 @@ public:
     bool completed(U id)const{return id&&id<=last_dma_;}
     bool deliver(EeMemory& ee);
     bool reply_pending()const{return !reply_.empty();}
+    const std::string& last_error()const{return last_error_;}
     bool rpc_ready()const{return rpc_ready_;}
     // Native read-only disc service for IOP memory.
     std::optional<IsoEntry> search_file(const std::string& name)const{return disc_?disc_->find(name):std::nullopt;}

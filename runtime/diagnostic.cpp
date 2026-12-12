@@ -30,6 +30,7 @@ std::string diagnose(const ReadAt& read,unsigned limit){
         }
         log<<"STOP step="<<std::dec<<n<<" reason="<<static_cast<int>(s.stop)
            <<" pc=0x"<<std::hex<<s.pc<<" opcode=0x"<<s.word<<" custom="<<kernel.custom_active<<"\n";
+        if(kernel.iop&&!kernel.iop->last_error().empty())log<<kernel.iop->last_error()<<"\n";
         return log.str();
     }
     log<<"Step budget reached: "<<std::dec<<limit<<" PC=0x"<<std::hex<<cpu.pc<<"\n";
