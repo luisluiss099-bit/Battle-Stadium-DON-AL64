@@ -182,3 +182,7 @@ Implemented timed DelayThread, guest alarm callbacks with rearming and cancellat
 ### GIF chain, PATH3 and image transfer checkpoint
 
 Implemented GIF source chain DMA, deferred PATH3 masked packet delivery, bounded FIFO occupancy and GS host-to-local IMAGE uploads for PSMCT32/24/16/16S. Original-disc run passes the prior GIF CHCR/FIFO stall and the first BITBLTBUF and image upload commands, stopping inside the same VIF1 packet on unsupported GS triangle attributes at 523,843,544 iterations, EE PC 0x2d3d34. The entire packet is not committed because the rasterizer still rejects the draw. Both scanout buffers are black; 89,209 mixed audio frames are silent. All 14 local CTest suites and five Python tests passed. No playable build. No third-party project source or game data committed. Hardware documentation: https://psi-rockin.github.io/ps2tek/ .
+
+### Initial textured triangles and pixel tests
+
+Nearest-neighbor direct-color texture sampling supports UV and perspective STQ coordinates, TEXA and initial TFX/CLAMP behavior. Added alpha comparison and AFAIL selective color/depth writes, destination alpha and disabled depth-test handling. All 14 local CTest suites and five Python tests pass, including a 2x2 synthetic texture and selective alpha failure writes. Indexed textures, filtering, exact GS coverage, original visible frame and Android gameplay remain unverified. No external source or game assets added.

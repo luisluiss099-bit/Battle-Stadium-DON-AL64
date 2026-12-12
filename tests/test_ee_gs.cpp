@@ -77,5 +77,18 @@ int main(){
     p.clear();pair((1ULL<<60)|0x8004,14);pair((32ULL<<32)|(1ULL<<48)|(1ULL<<56),0x50);pair(0,0x51);pair(6|(1ULL<<32),0x52);pair(0,0x53);
     pair((2ULL<<58)|0x8002,0);for(unsigned j=1;j<=32;++j)p.push_back(B(j));tex.gif_packet(p.data(),p.size()/16);
     check(tex.texture_pixel(32,1,1,0,0)==0x030201&&tex.texture_pixel(32,1,1,5,0)==0x121110);
+    // Fixed UV triangle sampling a 2x2 RGBA texture; DECAL with texture alpha.
+    EeGs textured;p.clear();pair((1ULL<<60)|0x8004,14);pair((64ULL<<32)|(1ULL<<48),0x50);pair(0,0x51);pair(2|(2ULL<<32),0x52);pair(0,0x53);
+    pair((2ULL<<58)|0x8001,0);pair(0x8022222280111111ULL,0x8044444480333333ULL);textured.gif_packet(p.data(),p.size()/16);
+    p.clear();pair((1ULL<<60)|0x800e,14);pair(1ULL<<16,0x4c);pair(1|(1ULL<<32),0x4e);pair(1,0x1a);pair((7ULL<<16)|(7ULL<<48),0x40);pair(0x30000,0x47);
+    pair(64|(1ULL<<14)|(1ULL<<26)|(1ULL<<30)|(1ULL<<34)|(1ULL<<35),6);pair(0x113,0);pair(0x80808080,1);
+    pair(0,3);pair(0,5);pair(32,3);pair(64,5);pair(32ULL<<16,3);pair(64ULL<<16,5);
+    textured.gif_packet(p.data(),p.size()/16);check(textured.framebuffer_pixel(0,1,0,0)==0x80111111&&textured.framebuffer_pixel(0,1,2,0)==0x80222222&&textured.framebuffer_pixel(0,1,0,2)==0x80333333);
+    // Alpha NEVER with RGB_ONLY preserves destination alpha and depth.
+    p.clear();pair((1ULL<<60)|0x8006,14);pair(0x3001,0x47);pair(1,0x4e);pair(6,0);pair(0x20123456,1);pair(0,5);pair(16|(16ULL<<16)|(42ULL<<32),5);
+    textured.gif_packet(p.data(),p.size()/16);check(textured.framebuffer_pixel(0,1,0,0)==0x80123456&&textured.depth_pixel(1,1,0,0,0)==0);
+    // Alpha NEVER with ZB_ONLY updates depth but not color.
+    p.clear();pair((1ULL<<60)|0x8005,14);pair(0x2001,0x47);pair(6,0);pair(0x20ffffff,1);pair(0,5);pair(16|(16ULL<<16)|(99ULL<<32),5);
+    textured.gif_packet(p.data(),p.size()/16);check(textured.framebuffer_pixel(0,1,0,0)==0x80123456&&textured.depth_pixel(1,1,0,0,0)==99);
     std::cout<<"GS sprite, DMA and triangle checks passed\n";
 }

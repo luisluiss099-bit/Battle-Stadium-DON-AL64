@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <cmath>
+#include <cstring>
 namespace al64 {
 // Bounded GS software sprite and untextured triangle rasterizer; not cycle accurate.
 class EeGs {
@@ -18,7 +20,7 @@ class EeGs {
     Q vertex_=0;bool have_vertex_=false;
     U packed_q_=0x3f800000;
     struct Transfer {U base=0,bw=0,fmt=0,x=0,y=0,w=0,h=0,index=0,partial=0,used=0;bool active=false;} transfer_;
-    struct Vertex {Q xyz;U rgba;};
+    struct Vertex {Q xyz;U rgba;Q st,uv;U q;};
     std::array<Vertex,3> triangle_{};unsigned triangle_count_=0;
     Q primitive()const{return (regs_[0x1a]&1)?regs_[0]:(regs_[0]&7)|(regs_[0x1b]&0x7f8);}
     static U pixel_address(U base,U bw,U x,U y,bool z){
@@ -84,36 +86,64 @@ class EeGs {
             if(regs_[0x46]&1)v=std::clamp(v,0,255);out|=(U(v)&255)<<sh;}
         return out;
     }
+    // Alpha test may independently inhibit framebuffer and depth writes.
+    static bool alpha_pass(Q test,U color){
+        if(!(test&1))return true;U a=color>>24,r=(test>>4)&255;
+        switch((test>>1)&7){case 0:return false;case 1:return true;case 2:return a<r;case 3:return a<=r;case 4:return a==r;case 5:return a>=r;case 6:return a>r;default:return a!=r;}
+    }
+    void write_fragment(Q prim,U ctx,Q frame,Q zbuf,Q test,U bw,U fmt,U zfmt,U x,U y,U color,U depth){
+        U fi=pixel_address(frame&511,bw,x,y,false),dest=vram_[fi];
+        if((test&0x4000)&&fmt!=1&&((dest>>31)&1)!=((test>>15)&1))return;
+        U zt=(test&0x10000)?(test>>17)&3:1;
+        U old=zt>1?read_depth(zbuf&511,bw,x,y,zfmt):0;
+        if(!zt||(zt==2&&depth<old)||(zt==3&&depth<=old))return;
+        U mask=U(frame>>32)|(fmt==1?0xff000000u:0);bool write_z=!(zbuf&(1ULL<<32));
+        if(!alpha_pass(test,color)){switch((test>>12)&3){case 0:return;case 1:write_z=false;break;case 2:mask=0xffffffffu;break;case 3:mask|=0xff000000u;write_z=false;break;}}
+        if(prim&0x40)color=blend(color,dest,ctx,fmt);
+        vram_[fi]=(dest&mask)|((color|((regs_[0x4a + ctx]&1)?0x80000000u:0u))&~mask);
+        if(write_z)write_depth(zbuf&511,bw,x,y,zfmt,depth);
+    }
     void sprite(Q a,Q b){
         Q prim=regs_[0];if(!(regs_[0x1a]&1))prim=(prim&7)|(regs_[0x1b]&0x7f8);
         if((prim&7)!=6||(prim&0xf0))throw std::out_of_range("unsupported GS primitive attributes");
         U ctx=(prim>>9)&1;Q frame=regs_[0x4c + ctx],zbuf=regs_[0x4e + ctx],off=regs_[0x18 + ctx],sc=regs_[0x40 + ctx],test=regs_[0x47 + ctx];
         U bw=(frame>>16)&63,fmt=(frame>>24)&63,zfmt=(zbuf>>24)&15;
-        if(!bw||fmt>1||(zfmt>1&&!z16(zfmt))||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS sprite format/test frame="+std::to_string(frame)+" zbuf="+std::to_string(zbuf)+" test="+std::to_string(test)+" prim="+std::to_string(prim));
+        if(!bw||fmt>1||(zfmt>1&&!z16(zfmt)))throw std::out_of_range("unsupported GS sprite format/test frame="+std::to_string(frame)+" zbuf="+std::to_string(zbuf)+" test="+std::to_string(test)+" prim="+std::to_string(prim));
         int ox=off&65535,oy=(off>>32)&65535;
         auto ceil16=[](int n){return n>=0?(n+15)/16:n/16;};
         int x0=std::max(int(sc&2047),ceil16(int(a&65535)-ox)),x1=std::min(int((sc>>16)&2047)+1,ceil16(int(b&65535)-ox));
         int y0=std::max(int((sc>>32)&2047),ceil16(int((a>>16)&65535)-oy)),y1=std::min(int((sc>>48)&2047)+1,ceil16(int((b>>16)&65535)-oy));
-        U color=U(regs_[1]),mask=U(frame>>32)|(fmt==1?0xff000000u:0),z=U(b>>32),zmask=depth_mask(zfmt);
+        U color=U(regs_[1]),z=U(b>>32),zmask=depth_mask(zfmt);
         for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
-            U fi=pixel_address(frame&511,bw,x,y,false);
-            U zt=(test>>17)&3,old=zt>1?read_depth(zbuf&511,bw,x,y,zfmt):0,depth=z&zmask;
-            if(!zt||(zt==2&&depth<old)||(zt==3&&depth<=old))continue;
-            vram_[fi]=(vram_[fi]&mask)|((color|((regs_[0x4a + ctx]&1)?0x80000000u:0u))&~mask);
-            if(!(zbuf&(1ULL<<32)))write_depth(zbuf&511,bw,x,y,zfmt,depth);
+            write_fragment(prim,ctx,frame,zbuf,test,bw,fmt,zfmt,x,y,color,z&zmask);
         }
     }
     // Approximate pixel-center/top-left rasterization in 12.4 fixed point.
     // Untextured triangle lists, strips and fans, with optional alpha blending.
+    static double float_value(U bits){float f;std::memcpy(&f,&bits,4);return std::isfinite(f)?double(f):0.0;}
+    U sample_texture(U ctx,Q prim,U color,double s,double t,double q)const{
+        Q tex=regs_[6+ctx],cl=regs_[8+ctx];U base=tex&0x3fff,bw=(tex>>14)&63,fmt=(tex>>20)&63,tw=(tex>>26)&15,th=(tex>>30)&15;
+        if(!bw||tw>10||th>10||(fmt>1&&!z16(fmt)))throw std::out_of_range("unsupported GS sample format TEX0="+std::to_string(tex));
+        if(!(prim&0x100)){if(q==0)throw std::out_of_range("GS texture Q zero");s=s/q*(1u<<tw);t=t/q*(1u<<th);}
+        auto coordinate=[](double v,U size,U mode,U lo,U hi){int i=int(std::floor(std::clamp(v,-1048576.0,1048576.0)));switch(mode){case 0:return U(i)&(size-1);case 1:return U(std::clamp(i,0,int(size)-1));case 2:return U(std::max(int(lo),std::min(int(hi),i)));default:return (U(i)&lo)|hi;}};
+        U x=coordinate(s,1u<<tw,cl&3,(cl>>4)&1023,(cl>>14)&1023),y=coordinate(t,1u<<th,(cl>>2)&3,(cl>>24)&1023,(cl>>34)&1023);
+        U c=read_texel(base,bw,fmt,x,y);Q ta=regs_[0x3b];
+        if(fmt==1)c|=U((ta&0x8000)&&!c?0:ta&255)<<24;
+        if(z16(fmt)){U r=c&31,g=(c>>5)&31,b=(c>>10)&31,a=(c&0x8000)?(ta>>32)&255:((ta&0x8000)&&!(c&0x7fff)?0:ta&255);c=(r<<3)|(g<<11)|(b<<19)|(a<<24);}
+        U tfx=(tex>>35)&3;bool tcc=(tex>>34)&1;U out=0;
+        for(unsigned sh=0;sh<24;sh+=8){U a=(color>>sh)&255,b=(c>>sh)&255;U v=tfx==1?b:(a*b/128)+(tfx>=2?(color>>24):0);out|=std::min(255u,v)<<sh;}
+        U a=color>>24,b=c>>24;U alpha=!tcc?a:tfx==0?std::min(255u,a*b/128):tfx==1||tfx==3?b:std::min(255u,a+b);
+        return out|(alpha<<24);
+    }
     void triangle(){
         const Q prim=primitive();
-        if((prim&7)<3||(prim&7)>5||(prim&0xb0))throw std::out_of_range("unsupported GS triangle attributes");
+        if((prim&7)<3||(prim&7)>5||(prim&0xa0))throw std::out_of_range("unsupported GS triangle attributes");
         const U ctx=(prim>>9)&1;const Q frame=regs_[0x4c + ctx],zbuf=regs_[0x4e + ctx],off=regs_[0x18 + ctx],sc=regs_[0x40 + ctx],test=regs_[0x47 + ctx];
         const U bw=(frame>>16)&63,fmt=(frame>>24)&63,zfmt=(zbuf>>24)&15;
-        if(!bw||fmt>1||(zfmt>1&&!z16(zfmt))||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS triangle format/test");
-        struct P{int x,y;U z,c;};
+        if(!bw||fmt>1||(zfmt>1&&!z16(zfmt)))throw std::out_of_range("unsupported GS triangle format/test frame="+std::to_string(frame)+" zbuf="+std::to_string(zbuf)+" test="+std::to_string(test));
+        struct P{int x,y;U z,c;double s,t,q;};
         std::array<P,3> v{};
-        for(unsigned i=0;i<3;++i){const auto& t=triangle_[i];v[i]={int(t.xyz&65535)-int(off&65535),int((t.xyz>>16)&65535)-int((off>>32)&65535),U(t.xyz>>32),t.rgba};}
+        for(unsigned i=0;i<3;++i){const auto& t=triangle_[i];v[i]={int(t.xyz&65535)-int(off&65535),int((t.xyz>>16)&65535)-int((off>>32)&65535),U(t.xyz>>32),t.rgba,(prim&0x100)?double(t.uv&0x3fff)/16:float_value(U(t.st)),(prim&0x100)?double((t.uv>>16)&0x3fff)/16:float_value(U(t.st>>32)),float_value(t.q)};}
         const U flat=v[2].c;
         auto edge=[](const P& a,const P& b,int x,int y){return std::int64_t(b.x-a.x)*(y-a.y)-std::int64_t(b.y-a.y)*(x-a.x);};
         auto area=edge(v[0],v[1],v[2].x,v[2].y);
@@ -126,27 +156,22 @@ class EeGs {
         const int x1=std::min(int((sc>>16)&2047),std::max({v[0].x,v[1].x,v[2].x})/16+1);
         const int y0=std::max(int((sc>>32)&2047),std::min({v[0].y,v[1].y,v[2].y})/16-1);
         const int y1=std::min(int((sc>>48)&2047),std::max({v[0].y,v[1].y,v[2].y})/16+1);
-        const U mask=U(frame>>32)|(fmt==1?0xff000000u:0),zmask=depth_mask(zfmt),zt=(test>>17)&3;
-        if(!zt)return;
+        const U zmask=depth_mask(zfmt);
         for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x){
             const int px=x*16+8,py=y*16+8;
             const auto a=edge(v[1],v[2],px,py),b=edge(v[2],v[0],px,py),c=edge(v[0],v[1],px,py);
             if(a<0||b<0||c<0||(!a&&!tl0)||(!b&&!tl1)||(!c&&!tl2))continue;
             auto mix=[&](U i,U j,U k){const double val=(double(a)*i+double(b)*j+double(c)*k)/double(area);return U(std::max(0.0,std::min(4294967295.0,val)));};
             const U depth=mix(v[0].z,v[1].z,v[2].z)&zmask;
-            const U fi=pixel_address(frame&511,bw,x,y,false);
-            const U old=zt>1?read_depth(zbuf&511,bw,x,y,zfmt):0;
-            if((zt==2&&depth<old)||(zt==3&&depth<=old))continue;
             U color=flat;
             if(prim&8){color=0;for(unsigned sh=0;sh<32;sh+=8)color|=(mix((v[0].c>>sh)&255,(v[1].c>>sh)&255,(v[2].c>>sh)&255)&255)<<sh;}
-            if(prim&0x40)color=blend(color,vram_[fi],ctx,fmt);
-            vram_[fi]=(vram_[fi]&mask)|((color|((regs_[0x4a + ctx]&1)?0x80000000u:0u))&~mask);
-            if(!(zbuf&(1ULL<<32)))write_depth(zbuf&511,bw,x,y,zfmt,depth);
+            if(prim&0x10){auto interp=[&](double i,double j,double k){return (double(a)*i+double(b)*j+double(c)*k)/double(area);};color=sample_texture(ctx,prim,color,interp(v[0].s,v[1].s,v[2].s),interp(v[0].t,v[1].t,v[2].t),interp(v[0].q,v[1].q,v[2].q));}
+            write_fragment(prim,ctx,frame,zbuf,test,bw,fmt,zfmt,x,y,color,depth);
         }
     }
     void vertex(Q value,bool draw){
         const auto p=primitive()&7;
-        if(p>=3&&p<=5){triangle_[triangle_count_++]={value,U(regs_[1])};if(triangle_count_==3){
+        if(p>=3&&p<=5){triangle_[triangle_count_++]={value,U(regs_[1]),regs_[2],regs_[3],U(regs_[1]>>32)};if(triangle_count_==3){
             if(draw)triangle();
             if(p==3)triangle_count_=0;else{if(p==4)triangle_[0]=triangle_[1];triangle_[1]=triangle_[2];triangle_count_=2;}
         }return;}
