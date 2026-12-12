@@ -25,6 +25,8 @@ class IopMachine {
     std::array<Irq,64> irq{};
     std::array<U,16> dma_priority{};
     std::array<bool,16> dma_enabled{};
+    std::array<std::array<U,3>,2> spu_dma{};
+    std::array<bool,2> spu_dma_irq{};
     IopSync sync;
     bool intr_enabled=true,started=false,sif_initialized=false,rpc_initialized=false;
     struct Queue {U tid=0,head=0;};
@@ -122,8 +124,12 @@ public:
     auto snapshot=[&](){out.clean_duplicate_exit=local_only&&intr_enabled==initial_intr&&duplicates==1&&((calls==1&&!suspends&&!resumes)||(calls==3&&suspends==1&&resumes==1))&&out.result==1&&(out.stop==IopStartResult::Stop::returned||out.stop==IopStartResult::Stop::quiescent);out.sio2_control=sio2.control();out.waiting=sync.waiting();for(auto& [name,lib]:libraries)out.libraries.emplace(name,lib.table);return out;};
     auto physical=[](U a){return a>=0x80000000&&a<0xc0000000?a&0x1fffffffu:a;};
     U last_bus_address=0,last_bus_value=0;unsigned last_bus_width=0;bool last_bus_write=false;
-    auto read=[&](U a,unsigned n){a=physical(a);last_bus_address=a;last_bus_width=n;last_bus_write=false;if(a==0x1f801404&&n==4)return spu_bus_address;if(a==0x1f801014&&n==4)return spu_bus_delay;if(a==0x1f80140c&&n==4)return spu_bus2_address;if(a==0x1f801414&&n==4)return spu_bus2_delay;if((a==0x1f8010f0||a==0x1f801570)&&n==4){U v=0;unsigned base=a==0x1f8010f0?0:7;for(unsigned i=0;i<7;++i)v|=(dma_priority[base+i]|(dma_enabled[base+i]?8u:0u))<<(4*i);return v;}if(IopSpu2::handles(a))return spu2.read(a,n);if(IopSio2::handles(a))return sio2.read(a,n);if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");U v=0;for(unsigned i=0;i<n;++i)v|=U(ram[a+i])<<(8*i);return v;};
-    auto write=[&](U a,U v,unsigned n){a=physical(a);last_bus_address=a;last_bus_value=v;last_bus_width=n;last_bus_write=true;if(startup&&!(a>=startup->base&&std::uint64_t(a)+n<=std::uint64_t(startup->base)+startup->bytes.size())&&!(a>=0x1ff800&&std::uint64_t(a)+n<=0x200000))local_only=false;if(a==0x1f801404&&n==4){if((v&0x1fffffffu)!=0x1f900000u)throw std::out_of_range("SPU2 remap unsupported");spu_bus_address=v;return;}if(a==0x1f801014&&n==4){spu_bus_delay=v;return;}if(a==0x1f80140c&&n==4){if((v&0x1fffffffu)!=0x1f900800u)throw std::out_of_range("SPU2 secondary remap unsupported");spu_bus2_address=v;return;}if(a==0x1f801414&&n==4){spu_bus2_delay=v;return;}if((a==0x1f8010f0||a==0x1f801570)&&n==4){unsigned base=a==0x1f8010f0?0:7;for(unsigned i=0;i<7;++i){dma_priority[base+i]=(v>>(4*i))&7;dma_enabled[base+i]=(v>>(4*i+3))&1;}return;}if(IopSpu2::handles(a)){spu2.write(a,v,n);return;}if(IopSio2::handles(a)){sio2.write(a,v,n);return;}if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");for(unsigned i=0;i<n;++i)ram[a+i]=B(v>>(8*i));};
+    auto read=[&](U a,unsigned n){a=physical(a);last_bus_address=a;last_bus_width=n;last_bus_write=false;if(a==0x1f801404&&n==4)return spu_bus_address;if(a==0x1f801014&&n==4)return spu_bus_delay;if(a==0x1f80140c&&n==4)return spu_bus2_address;if(a==0x1f801414&&n==4)return spu_bus2_delay;if((a==0x1f8010f0||a==0x1f801570)&&n==4){U v=0;unsigned base=a==0x1f8010f0?0:7;for(unsigned i=0;i<7;++i)v|=(dma_priority[base+i]|(dma_enabled[base+i]?8u:0u))<<(4*i);return v;}if((n==4||n==2)&&((a>=0x1f8010c0&&a<=0x1f8010ca)||(a>=0x1f801500&&a<=0x1f80150a))&&!(a&(n-1))){U core=a>=0x1f801500,off=a-(core?0x1f801500:0x1f8010c0),v=spu_dma[core][off/4];return n==4?v:(v>>((off&2)*8))&0xffff;}if(IopSpu2::handles(a))return spu2.read(a,n);if(IopSio2::handles(a))return sio2.read(a,n);if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");U v=0;for(unsigned i=0;i<n;++i)v|=U(ram[a+i])<<(8*i);return v;};
+    auto write=[&](U a,U v,unsigned n){a=physical(a);last_bus_address=a;last_bus_value=v;last_bus_width=n;last_bus_write=true;if(startup&&!(a>=startup->base&&std::uint64_t(a)+n<=std::uint64_t(startup->base)+startup->bytes.size())&&!(a>=0x1ff800&&std::uint64_t(a)+n<=0x200000))local_only=false;if(a==0x1f801404&&n==4){if((v&0x1fffffffu)!=0x1f900000u)throw std::out_of_range("SPU2 remap unsupported");spu_bus_address=v;return;}if(a==0x1f801014&&n==4){spu_bus_delay=v;return;}if(a==0x1f80140c&&n==4){if((v&0x1fffffffu)!=0x1f900800u)throw std::out_of_range("SPU2 secondary remap unsupported");spu_bus2_address=v;return;}if(a==0x1f801414&&n==4){spu_bus2_delay=v;return;}if((a==0x1f8010f0||a==0x1f801570)&&n==4){unsigned base=a==0x1f8010f0?0:7;for(unsigned i=0;i<7;++i){dma_priority[base+i]=(v>>(4*i))&7;dma_enabled[base+i]=(v>>(4*i+3))&1;}return;}if((n==4||n==2)&&((a>=0x1f8010c0&&a<=0x1f8010ca)||(a>=0x1f801500&&a<=0x1f80150a))&&!(a&(n-1))){U core=a>=0x1f801500,off=a-(core?0x1f801500:0x1f8010c0),index=off/4,shift=(off&2)*8;if(n==2)v=(spu_dma[core][index]&~(0xffffu<<shift))|((v&0xffff)<<shift);if(index==2&&(v&0x1000000)){
+        const U madr=spu_dma[core][0]&0xffffffu,bcr=spu_dma[core][1];const std::uint64_t bytes=std::uint64_t(bcr&65535)*(bcr>>16)*4;
+        if(v!=0x1000201||!dma_enabled[core?7:4]||!bytes||(madr&3)||madr>ram.size()||bytes>ram.size()-madr)throw std::out_of_range("unsupported SPU2 DMA transfer");
+        spu2.dma_write(core,ram.data()+madr,std::size_t(bytes));spu_dma[core][0]=madr+U(bytes);spu_dma[core][1]&=65535;spu_dma[core][2]=v&~0x1000000u;spu_dma_irq[core]=true;return;
+    }spu_dma[core][index]=v;return;}if(IopSpu2::handles(a)){spu2.write(a,v,n);return;}if(IopSio2::handles(a)){sio2.write(a,v,n);return;}if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");for(unsigned i=0;i<n;++i)ram[a+i]=B(v>>(8*i));};
     for(;out.steps<limit;++out.steps){
         if(!irq_saved&&!sync.schedule(intr_enabled)){
             out.waiting=sync.waiting();
@@ -136,6 +142,10 @@ public:
             if(!irq_saved||irq_thread!=sync.current||c.delay){out.stop=IopStartResult::Stop::bus;out.detail="invalid IOP IRQ return";return snapshot();}
             c=*irq_saved;irq_saved.reset();if(external_irq){external_irq=false;out.stop=IopStartResult::Stop::irq_done;return snapshot();}continue;
         }
+        bool took_spu_irq=false;
+        if(!irq_saved&&intr_enabled&&!c.delay){for(unsigned core=0;core<2;++core){const U line=core?0x28:0x24;
+            if(spu_dma_irq[core]&&irq[line].enabled&&irq[line].handler){spu_dma_irq[core]=false;irq_saved=c;irq_thread=sync.current;c.pc=irq[line].handler;c.r[4]=irq[line].arg;c.r[29]=0x1f8000;c.r[31]=irq_return;c.load_reg=0;took_spu_irq=true;break;}}}
+        if(took_spu_irq)continue;
         if(!irq_saved&&intr_enabled&&!c.delay&&sio2.pending_irq()&&irq[17].enabled&&irq[17].handler){
             irq_saved=c;irq_thread=sync.current;c.pc=irq[17].handler;c.r[4]=irq[17].arg;c.r[29]=0x1f8000;c.r[31]=irq_return;c.load_reg=0;continue;
         }
@@ -323,7 +333,7 @@ public:
             out.stop=IopStartResult::Stop::import;out.detail=imp.library+":"+std::to_string(imp.ordinal)+" a0="+std::to_string(c.r[4])+" a1="+std::to_string(c.r[5]);return snapshot();
         }
         if(!mapped(c.pc,4)){out.stop=IopStartResult::Stop::bus;out.detail="PC outside loaded modules";return snapshot();}
-        auto s=c.step(read,write);if(s!=IopCpu::Stop::none){out.stop=s==IopCpu::Stop::bus?IopStartResult::Stop::bus:IopStartResult::Stop::opcode;if(s==IopCpu::Stop::bus)out.detail=std::string(last_bus_write?"write":"read")+" address="+std::to_string(last_bus_address)+" width="+std::to_string(last_bus_width)+" value="+std::to_string(last_bus_value);else out.detail="opcode="+std::to_string(read(c.pc,4));return snapshot();}
+        auto s=c.step(read,write);if(s!=IopCpu::Stop::none){out.stop=s==IopCpu::Stop::bus?IopStartResult::Stop::bus:IopStartResult::Stop::opcode;if(s==IopCpu::Stop::bus)out.detail=std::string(last_bus_write?"write":"read")+" address="+std::to_string(last_bus_address)+" width="+std::to_string(last_bus_width)+" value="+std::to_string(last_bus_value)+" spu0madr="+std::to_string(spu_dma[0][0])+" bcr="+std::to_string(spu_dma[0][1]);else out.detail="opcode="+std::to_string(read(c.pc,4));return snapshot();}
     }
     out.pc=sync.cpu().pc;return snapshot();
     }

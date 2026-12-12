@@ -62,8 +62,8 @@ const char* syscall_name(std::uint32_t id){
     case 0x10:return "AddIntcHandler";case 0x11:return "RemoveIntcHandler";case 0x14:return "EnableIntc";case 0x15:return "DisableIntc";
     case 0x12:return "AddDmacHandler";case 0x13:return "RemoveDmacHandler";case 0x16:return "EnableDmac";case 0x17:return "DisableDmac";
     case 0x20:return "CreateThread";case 0x21:return "DeleteThread";case 0x22:return "StartThread";
-    case 0x23:return "ExitThread";case 0x2b:return "RotateThreadReadyQueue";case 0x29:return "ChangeThreadPriority";case 0x2f:return "GetThreadId";
-    case 0x30:return "ReferThreadStatus";case 0x32:return "SleepThread";case 0x33:return "WakeupThread";case 0x35:return "CancelWakeupThread";case 0x37:return "SuspendThread";case 0x39:return "ResumeThread";case 0x3e:return "EndOfHeap";
+    case 0x23:return "ExitThread";case 0x2b:return "RotateThreadReadyQueue";case 0x29:return "ChangeThreadPriority";case 0x2f:return "GetThreadId";case 0xffffffd1u:return "iGetThreadId";
+    case 0x30:return "ReferThreadStatus";case 0xffffffcfu:return "iReferThreadStatus";case 0x32:return "SleepThread";case 0x33:return "WakeupThread";case 0xffffffccu:return "iWakeupThread";case 0x35:return "CancelWakeupThread";case 0x37:return "SuspendThread";case 0x39:return "ResumeThread";case 0x3e:return "EndOfHeap";
     case 0x3c:return "SetupThread";case 0x3d:return "SetupHeap";
     case 0x40:return "CreateSema";case 0x41:return "DeleteSema";case 0x42:return "SignalSema";
     case 0x44:return "WaitSema";case 0x45:return "PollSema";
@@ -123,7 +123,7 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
             else{if(s.count==s.maximum)return KernelResult::invalid;++s.count;}
             complete(c,sem);return KernelResult::handled;
         }
-        return KernelResult::unsupported;
+        if(id!=0xffffffcfu&&id!=0xffffffd1u&&id!=0xffffffccu)return KernelResult::unsupported;
     }
     const U32 a=U32(c.gpr[4].lo),b=U32(c.gpr[5].lo),d=U32(c.gpr[6].lo),
               e=U32(c.gpr[7].lo),f=U32(c.gpr[8].lo);
@@ -198,10 +198,10 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         k.heap_begin=a;k.heap_end=U32(end);k.heap_ready=true;result=k.heap_end;
         break;
     }
-    case 0x2f:
+    case 0x2f:case 0xffffffd1u:
         if(!k.thread_ready)return KernelResult::invalid;
-        result=k.current;break;
-    case 0x30:{
+        result=k.current;if(id==0xffffffd1u){complete(c,result);return KernelResult::handled;}break;
+    case 0x30:case 0xffffffcfu:{
         const U32 tid=a?a:k.current;
         if(!k.thread_ready||tid>=k.threads.size()||!k.threads[tid].used||!b||(b&3)||!in_ram(b,48))return KernelResult::invalid;
         const auto& t=k.threads[tid];
@@ -209,7 +209,7 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         const U32 wait=t.state==ThreadState::waiting?(t.waiting_sema?2:1):0;
         const U32 words[]={state,t.entry,t.stack,t.size,t.gp,t.initial_priority,t.priority,0,0,wait,t.waiting_sema,t.wakeup_count};
         for(unsigned i=0;i<12;++i)write_word(m,b+i*4,words[i]);
-        result=tid;break;
+        result=tid;if(id==0xffffffcfu){complete(c,result);return KernelResult::handled;}break;
     }
     case 0x32:{
         if(!k.thread_ready)return KernelResult::invalid;
@@ -220,13 +220,13 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         complete(c,0);cur.context=c;cur.state=ThreadState::waiting;cur.waiting_sema=0;cur.ticket=k.next_ticket++;
         dispatch(k,c,next);return KernelResult::handled;
     }
-    case 0x33:case 0x35:{
+    case 0x33:case 0x35:case 0xffffffccu:{
         if(!a||a>=k.threads.size()||!k.threads[a].used||k.threads[a].state==ThreadState::dormant)return KernelResult::invalid;
         auto& th=k.threads[a];
         if(id==0x35){result=th.wakeup_count;th.wakeup_count=0;break;}
         if(th.state==ThreadState::waiting&&!th.waiting_sema)ready(k,th);
         else{if(th.wakeup_count==0x7fffffffu)return KernelResult::invalid;++th.wakeup_count;}
-        result=a;break;
+        result=a;if(id==0xffffffccu){complete(c,result);return KernelResult::handled;}break;
     }
     case 0x37:case 0x39:{
         if(!k.thread_ready||!a||a>=k.threads.size()||!k.threads[a].used||k.threads[a].state==ThreadState::dormant)return KernelResult::invalid;

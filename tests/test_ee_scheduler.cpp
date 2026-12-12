@@ -69,6 +69,15 @@ int main(){
     check(call(0x39,worker)==KernelResult::handled&&k.current==worker);
     check(call(0x23)==KernelResult::handled&&k.current==1);
     check(call(0x21,worker)==KernelResult::handled);
+    // Interrupt-safe thread operations must not switch context within the syscall.
+    check(call(0x20,0x2100)==KernelResult::handled);worker=U(c.gpr[2].lo);
+    check(call(0x22,worker)==KernelResult::handled&&k.current==1);
+    check(call(0x32)==KernelResult::handled&&k.current==worker);
+    check(call(0xffffffcfu,1,0x2200)==KernelResult::handled&&m.read32(0x2200)==4);
+    check(call(0xffffffd1u)==KernelResult::handled&&c.gpr[2].lo==worker);
+    check(call(0xffffffccu,1)==KernelResult::handled&&k.current==worker&&k.threads[1].state==ThreadState::ready);
+    check(call(0x23)==KernelResult::handled&&k.current==1);
+    check(call(0x21,worker)==KernelResult::handled);
     // Idle while the only runnable guest waits. A chained IRQ executes both
     // callbacks, the second signals the semaphore, then restores guest context.
     k.iop.emplace();
