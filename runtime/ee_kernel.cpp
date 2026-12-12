@@ -74,8 +74,8 @@ StepResult kernel_step(EeKernel& k,EeCpu& c,EeMemory& m){
         return {Stop::none,c.pc,0};
     }
     if(k.irq_active&&c.pc==irq_return&&!c.delay){c=k.irq_saved;k.irq_active=false;maybe_switch(k,c);return {Stop::none,c.pc,0};}
-    m.timers().tick();m.timers().raise(m.gs().tick());
-    if(k.iop)k.iop->deliver(m);
+    m.timers().tick();const auto video_event=m.gs().tick();m.timers().raise(video_event);
+    if(k.iop){if(video_event&&!k.iop->on_vblank((video_event&(1u<<3))?1:0))return {Stop::unsupported,c.pc,0};k.iop->deliver(m);}
     const auto dma=m.dmac().pending();
     if(dma&&!c.delay&&!k.custom_active&&!k.irq_active&&(c.cop0_status&0x10801u)==0x10801u&&!(c.cop0_status&6)){
         U32 ch=0;while(ch<10&&!(dma&(1u<<ch)))++ch;

@@ -31,6 +31,7 @@ struct IopCpu {
             case 8:if(rt||rd||sa)return Stop::opcode;jump(a);break;
             case 9:if(rt||sa)return Stop::opcode;put(rd,pc+8);jump(a);break;
             case 0x10:put(rd,hi);break;case 0x11:hi=a;break;case 0x12:put(rd,lo);break;case 0x13:lo=a;break;
+            case 0x18:case 0x19:{if(rd||sa)return Stop::opcode;std::uint64_t v=fn==0x18?std::uint64_t(std::int64_t(std::int32_t(a))*std::int64_t(std::int32_t(b))):std::uint64_t(a)*b;lo=U(v);hi=U(v>>32);break;}
             case 0x21:put(rd,a+b);break;case 0x23:put(rd,a-b);break;
             case 0x24:put(rd,a&b);break;case 0x25:put(rd,a|b);break;case 0x26:put(rd,a^b);break;case 0x27:put(rd,~(a|b));break;
             case 0x2a:put(rd,lt(a,b));break;case 0x2b:put(rd,a<b);break;default:return Stop::opcode;}

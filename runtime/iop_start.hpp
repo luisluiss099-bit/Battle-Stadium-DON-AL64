@@ -7,7 +7,7 @@
 #include <cstring>
 namespace al64 {
 struct IopStartResult {
-    enum class Stop {returned,import,bus,opcode,budget,quiescent,blocked,rpc_done};
+    enum class Stop {returned,import,bus,opcode,budget,quiescent,blocked,rpc_done,irq_done};
     Stop stop=Stop::budget;
     std::uint32_t pc=0, steps=0, result=0, sio2_control=0, waiting=0;
     std::string detail;
@@ -34,6 +34,9 @@ class IopMachine {
     IopSio2 sio2;
     std::optional<IopCpu> irq_saved;
     U irq_thread=0;
+    bool external_irq=false;
+    struct VblankHandler {U end,priority,pc,arg,gp;};
+    std::vector<VblankHandler> vblank_handlers;
     static constexpr U irq_return=0xffffffc0u;
     U spu_bus_address=0x1f900000u,spu_bus_delay=0,spu_bus2_address=0x1f900800u,spu_bus2_delay=0;
     U mc_command_handler=0,mc_device_handler=0,kelf_path_handler=0,cdvd_event=0;
@@ -47,6 +50,17 @@ class IopMachine {
     bool mapped(U addr,U n)const{for(auto& [base,end]:images)if(addr>=base&&std::uint64_t(addr)+n<=end)return true;return false;}
 public:
     explicit IopMachine(U bottom=0x1c0000):sync(bottom,0x1f0000,0,0),stack_bottom(bottom){}
+    bool has_vblank(unsigned end)const{return std::any_of(vblank_handlers.begin(),vblank_handlers.end(),[&](const auto& h){return h.end==end;});}
+    bool on_vblank(unsigned end,std::vector<B>& ram,std::string& error){
+        if(!intr_enabled||irq_saved||active_rpc){error="IOP VBLANK while busy";return false;}
+        auto handlers=vblank_handlers;
+        for(auto& h:handlers){if(h.end!=end)continue;
+            auto& c=sync.cpu();irq_saved=c;irq_thread=sync.current;external_irq=true;
+            c={};c.pc=h.pc;c.r[4]=h.arg;c.r[28]=h.gp;c.r[29]=0x1f8000;c.r[31]=irq_return;
+            auto r=run(ram);if(r.stop!=IopStartResult::Stop::irq_done){error="IOP VBLANK handler: "+r.detail;return false;}
+        }
+        auto r=run(ram);if(r.stop!=IopStartResult::Stop::quiescent&&r.stop!=IopStartResult::Stop::returned){error="IOP VBLANK worker stop="+std::to_string(int(r.stop))+" "+r.detail;return false;}return true;
+    }
     void set_sif_initialized(bool enabled){sif_initialized=enabled;}
     U card_command_callback()const{return mc_command_handler;}
     U card_device_callback()const{return mc_device_handler;}
@@ -63,7 +77,7 @@ public:
         const U tid=q->second.tid;active_rpc=ActiveRpc{tid,s.queue,sync.threads[tid].cpu};
         std::copy_n(data.begin(),send,ram.begin()+s.buf);sync.resume_rpc(tid,s.func,fno,s.buf,send,rpc_return);
         auto r=run(ram);
-        if(r.stop!=IopStartResult::Stop::rpc_done||active_rpc||(receive&&(!r.result||!mapped(r.result,receive)))){error="resident RPC stop="+std::to_string(int(r.stop))+" "+r.detail;return {};}
+        if(r.stop!=IopStartResult::Stop::rpc_done||active_rpc||(receive&&(!r.result||!mapped(r.result,receive)))){error="resident RPC stop="+std::to_string(int(r.stop))+" pc="+std::to_string(r.pc)+" "+r.detail;return {};}
         return receive?std::vector<B>(ram.begin()+r.result,ram.begin()+r.result+receive):std::vector<B>{};
     }
     IopStartResult load(const IopImage& image,std::vector<B>& ram,const std::vector<B>& args={},unsigned limit=100000){
@@ -98,7 +112,7 @@ public:
         auto& c=sync.cpu();out.pc=c.pc;
         if(c.pc==irq_return){
             if(!irq_saved||irq_thread!=sync.current||c.delay){out.stop=IopStartResult::Stop::bus;out.detail="invalid IOP IRQ return";return snapshot();}
-            c=*irq_saved;irq_saved.reset();continue;
+            c=*irq_saved;irq_saved.reset();if(external_irq){external_irq=false;out.stop=IopStartResult::Stop::irq_done;return snapshot();}continue;
         }
         if(!irq_saved&&intr_enabled&&!c.delay&&sio2.pending_irq()&&irq[17].enabled&&irq[17].handler){
             irq_saved=c;irq_thread=sync.current;c.pc=irq[17].handler;c.r[4]=irq[17].arg;c.r[29]=0x1f8000;c.r[31]=irq_return;c.load_reg=0;continue;
@@ -136,7 +150,7 @@ public:
                     if((lib->second.version>>8)!=(imp.version>>8)||lib->second.version<imp.version||imp.ordinal>=lib->second.entries.size()){out.stop=IopStartResult::Stop::import;out.detail=imp.library+": version/ordinal";return snapshot();}
                     if(c.load_reg)c.r[c.load_reg]=c.load_value;c.load_reg=0;c.pc=lib->second.entries[imp.ordinal];continue;
                 }
-                if(irq_saved&&!(imp.library=="thevent"&&imp.ordinal==7)){out.stop=IopStartResult::Stop::import;out.detail="unsupported IRQ import "+imp.library+":"+std::to_string(imp.ordinal);return snapshot();}
+                if(irq_saved&&!((imp.library=="thevent"&&imp.ordinal==7)||(imp.library=="thsemap"&&imp.ordinal==7))){out.stop=IopStartResult::Stop::import;out.detail="unsupported IRQ import "+imp.library+":"+std::to_string(imp.ordinal);return snapshot();}
                 const U a=c.r[4],b=c.r[5],d=c.r[6],e=c.r[7];
                 auto complete=[&](U result){IopSync::complete(c,result);};
                 auto check=[](bool ok){if(!ok)throw std::runtime_error("invalid IOP service arguments");};
@@ -147,6 +161,13 @@ public:
                         check(mapped(a,20)&&!(a&3)&&(read(a,4)==0x41c00000u||std::any_of(libraries.begin(),libraries.end(),[&](const auto& item){return item.second.table==a;})));
                         write(a+10,(read(a+10,2)&~6u)|(b&6u),2);complete(0);continue;
                     }else if(imp.library=="sifman"&&imp.ordinal==29){complete(sif_initialized?1:0);continue;
+                    }else if(imp.library=="vblank"&&(imp.ordinal==8||imp.ordinal==9)){
+                        check(a<=1);
+                        if(imp.ordinal==8){check(b<=127&&mapped(d,4)&&!(d&3)&&vblank_handlers.size()<32);
+                            check(std::none_of(vblank_handlers.begin(),vblank_handlers.end(),[&](const auto& h){return h.end==a&&h.pc==d;}));
+                            vblank_handlers.push_back({a,b,d,e,c.r[28]});std::stable_sort(vblank_handlers.begin(),vblank_handlers.end(),[](const auto& x,const auto& y){return x.priority<y.priority;});
+                        }else{auto h=std::find_if(vblank_handlers.begin(),vblank_handlers.end(),[&](const auto& x){return x.end==a&&x.pc==b;});check(h!=vblank_handlers.end());vblank_handlers.erase(h);}
+                        complete(0);continue;
                     }else if(imp.library=="cdvdman"&&imp.ordinal==50&&a==0xfffffff5u){
                         // sceCdSC(-11): shared event object initialized by CDVDMAN.
                         if(!cdvd_event)cdvd_event=sync.create_event(2,0x29);
@@ -244,7 +265,7 @@ public:
             out.stop=IopStartResult::Stop::import;out.detail=imp.library+":"+std::to_string(imp.ordinal)+" a0="+std::to_string(c.r[4])+" a1="+std::to_string(c.r[5]);return snapshot();
         }
         if(!mapped(c.pc,4)){out.stop=IopStartResult::Stop::bus;out.detail="PC outside loaded modules";return snapshot();}
-        auto s=c.step(read,write);if(s!=IopCpu::Stop::none){out.stop=s==IopCpu::Stop::bus?IopStartResult::Stop::bus:IopStartResult::Stop::opcode;if(s==IopCpu::Stop::bus)out.detail=std::string(last_bus_write?"write":"read")+" address="+std::to_string(last_bus_address)+" width="+std::to_string(last_bus_width)+" value="+std::to_string(last_bus_value);return snapshot();}
+        auto s=c.step(read,write);if(s!=IopCpu::Stop::none){out.stop=s==IopCpu::Stop::bus?IopStartResult::Stop::bus:IopStartResult::Stop::opcode;if(s==IopCpu::Stop::bus)out.detail=std::string(last_bus_write?"write":"read")+" address="+std::to_string(last_bus_address)+" width="+std::to_string(last_bus_width)+" value="+std::to_string(last_bus_value);else out.detail="opcode="+std::to_string(read(c.pc,4));return snapshot();}
     }
     out.pc=sync.cpu().pc;return snapshot();
     }

@@ -80,5 +80,15 @@ int main(){
     IopImage del;del.base=del.entry=0x42000;del.name="delete";del.bytes.resize(64);
     put(del.bytes,0,0x03e08021);put(del.bytes,4,0x3c040004);put(del.bytes,8,0x348403c0);put(del.bytes,12,jal(del.base+0x30));put(del.bytes,16,0);put(del.bytes,20,0x02000008);put(del.bytes,24,0);
     del.imports.emplace(del.base+0x30,IopImport{"ioman",0x101,21});x=mc.load(del,ram);check(x.stop==IopStartResult::Stop::returned&&x.result==0&&!mc.has_driver("mc")&&ram[v.base+0x388]==0x55);
+    IopMachine vb;IopImage vbi;vbi.base=vbi.entry=0x44000;vbi.name="vblank";vbi.bytes.resize(256);
+    put(vbi.bytes,0,0x03e08021);put(vbi.bytes,4,0x24040000);put(vbi.bytes,8,0x24050010);
+    put(vbi.bytes,12,0x3c060004);put(vbi.bytes,16,0x34c64080);put(vbi.bytes,20,0x3c070004);put(vbi.bytes,24,0x34e740c0);
+    put(vbi.bytes,28,jal(vbi.base+0x70));put(vbi.bytes,32,0);put(vbi.bytes,36,0x02000008);put(vbi.bytes,40,0x24020000);
+    vbi.imports.emplace(vbi.base+0x70,IopImport{"vblank",0x101,8});
+    // Callback multiplies 3 by 7 and writes its result to the registered argument.
+    put(vbi.bytes,0x80,0x24080003);put(vbi.bytes,0x84,0x24090007);put(vbi.bytes,0x88,0x01090018);put(vbi.bytes,0x8c,0x00005012);
+    put(vbi.bytes,0x90,0xac8a0000);put(vbi.bytes,0x94,0x03e00008);put(vbi.bytes,0x98,0x24020001);
+    x=vb.load(vbi,ram);check(x.stop==IopStartResult::Stop::returned&&vb.has_vblank(0)&&!vb.has_vblank(1)&&ram[vbi.base+0xc0]==0);
+    check(vb.on_vblank(0,ram,err)&&ram[vbi.base+0xc0]==21);
     std::cout<<"IOP event/semaphore scheduler, resident linking and guest RPC callback checks passed\n";
 }

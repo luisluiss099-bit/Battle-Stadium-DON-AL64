@@ -209,6 +209,12 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
     ee_receive_=new_receive;rpc_ready_=new_rpc;reply_=std::move(response);
     return ++last_dma_;
 }
+bool IopServices::on_vblank(unsigned end){
+    if(!machine_||!machine_->has_vblank(end))return true;
+    auto machine=*machine_;auto ram=ram_;
+    if(!machine.on_vblank(end,ram,last_error_))return false;
+    machine_=std::move(machine);ram_=std::move(ram);return true;
+}
 bool IopServices::deliver(EeMemory& ee){
     if(reboot_ticks_&&!--reboot_ticks_)ee.sif().iop_publish(mailbox,0x70000);
     if(reply_.empty()||!ee.dmac().sif0_armed())return false;
