@@ -178,3 +178,7 @@ Added bounded SIO2 input/output block staging, dmacman slice DMA configuration/s
 ### IOP delay, alarm and deferred SIF0 checkpoint
 
 Implemented timed DelayThread, guest alarm callbacks with rearming and cancellation, and deferred ordinary SIF0 payloads when asynchronous workers finish before EE reception is rearmed. All 14 CTest and five Python tests passed locally. Original ISO passed thbase:33 and thbase:35, then the former unarmed SIF0 failure, reaching 523,843,534 runtime iterations at EE PC 0x2d3ce0 writing GIF CHCR 0x104. Scanout still black, audio silent. No playable build. Reference for API contracts: https://ps2dev.github.io/ps2sdk/thbase_8h.html .
+
+### GIF chain, PATH3 and image transfer checkpoint
+
+Implemented GIF source chain DMA, deferred PATH3 masked packet delivery, bounded FIFO occupancy and GS host-to-local IMAGE uploads for PSMCT32/24/16/16S. Original-disc run passes the prior GIF CHCR/FIFO stall and the first BITBLTBUF and image upload commands, stopping inside the same VIF1 packet on unsupported GS triangle attributes at 523,843,544 iterations, EE PC 0x2d3d34. The entire packet is not committed because the rasterizer still rejects the draw. Both scanout buffers are black; 89,209 mixed audio frames are silent. All 14 local CTest suites and five Python tests passed. No playable build. No third-party project source or game data committed. Hardware documentation: https://psi-rockin.github.io/ps2tek/ .

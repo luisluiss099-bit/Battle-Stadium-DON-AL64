@@ -17,6 +17,7 @@ class EeGs {
     std::array<Q,128> regs_{};
     Q vertex_=0;bool have_vertex_=false;
     U packed_q_=0x3f800000;
+    struct Transfer {U base=0,bw=0,fmt=0,x=0,y=0,w=0,h=0,index=0,partial=0,used=0;bool active=false;} transfer_;
     struct Vertex {Q xyz;U rgba;};
     std::array<Vertex,3> triangle_{};unsigned triangle_count_=0;
     Q primitive()const{return (regs_[0x1a]&1)?regs_[0]:(regs_[0]&7)|(regs_[0x1b]&0x7f8);}
@@ -30,20 +31,47 @@ class EeGs {
     // 16-bit Z uses 64x64 pages, 16x8 blocks, and halfword columns.
     static bool z16(U fmt){return fmt==2||fmt==10;}
     static U depth_mask(U fmt){return z16(fmt)?0xffffu:fmt==1?0xffffffu:0xffffffffu;}
-    static U depth_half_address(U base,U bw,U x,U y,U fmt){
+    static U half_address(U base,U bw,U x,U y,U fmt,bool z){
         const U bx=(x>>4)&3,by=(y>>3)&7;
         U block=fmt==10?((bx&1)<<1)|((bx&2)<<3)|(by&1)|((by&2)<<2)|(by&4):((bx&1)<<1)|((bx&2)<<2)|(by&1)|((by&2)<<1)|((by&4)<<2);
-        block^=24;
+        if(z)block^=24;
         U col=((x&1)<<1)|((x&2)<<2)|((x&4)<<2)|((x&8)>>3)|((y&1)<<2)|((y&6)<<4);
-        return (base*4096+((y>>6)*bw+(x>>6))*4096+block*128+col)&0x1fffff;
+        return (base*128+((y>>6)*bw+(x>>6))*4096+block*128+col)&0x1fffff;
     }
     U read_depth(U base,U bw,U x,U y,U fmt)const{
-        if(z16(fmt)){U a=depth_half_address(base,bw,x,y,fmt);return (vram_[a/2]>>((a&1)*16))&65535;}
+        if(z16(fmt)){U a=half_address(base*32,bw,x,y,fmt,true);return (vram_[a/2]>>((a&1)*16))&65535;}
         return vram_[pixel_address(base,bw,x,y,true)]&depth_mask(fmt);
     }
     void write_depth(U base,U bw,U x,U y,U fmt,U depth){
-        if(z16(fmt)){U a=depth_half_address(base,bw,x,y,fmt),shift=(a&1)*16;auto& dst=vram_[a/2];dst=(dst&~(65535u<<shift))|((depth&65535)<<shift);}
+        if(z16(fmt)){U a=half_address(base*32,bw,x,y,fmt,true),shift=(a&1)*16;auto& dst=vram_[a/2];dst=(dst&~(65535u<<shift))|((depth&65535)<<shift);}
         else{auto& dst=vram_[pixel_address(base,bw,x,y,true)];U mask=depth_mask(fmt);dst=(dst&~mask)|(depth&mask);}
+    }
+    U read_texel(U base,U bw,U fmt,U x,U y)const{
+        if(fmt==0||fmt==1)return vram_[(base*64+pixel_address(0,bw,x,y,false))&0xfffff]&(fmt==1?0xffffffu:0xffffffffu);
+        if(z16(fmt)){U a=half_address(base,bw,x,y,fmt,false);return (vram_[a/2]>>((a&1)*16))&65535;}
+        throw std::out_of_range("unsupported GS texel format "+std::to_string(fmt));
+    }
+    void write_texel(U base,U bw,U fmt,U x,U y,U value){
+        if(fmt==0||fmt==1){auto& dst=vram_[(base*64+pixel_address(0,bw,x,y,false))&0xfffff];U mask=fmt==1?0xffffffu:0xffffffffu;dst=(dst&~mask)|(value&mask);return;}
+        if(z16(fmt)){U a=half_address(base,bw,x,y,fmt,false),shift=(a&1)*16;auto& dst=vram_[a/2];dst=(dst&~(65535u<<shift))|((value&65535)<<shift);return;}
+        throw std::out_of_range("unsupported GS texture transfer format "+std::to_string(fmt));
+    }
+    void begin_transfer(Q value){
+        if(value==3){transfer_={};return;}
+        if(value!=0||transfer_.active)throw std::out_of_range("unsupported GS transfer direction/state");
+        Q b=regs_[0x50],p=regs_[0x51],r=regs_[0x52];Transfer t;
+        t.base=(b>>32)&0x3fff;t.bw=(b>>48)&63;t.fmt=(b>>56)&63;t.x=(p>>32)&2047;t.y=(p>>48)&2047;t.w=r&4095;t.h=(r>>32)&4095;
+        if(!t.bw||!t.w||!t.h||t.w*t.h>4194304||(t.fmt!=0&&t.fmt!=1&&!z16(t.fmt)))throw std::out_of_range("unsupported GS upload format/bounds fmt="+std::to_string(t.fmt)+" w="+std::to_string(t.w)+" h="+std::to_string(t.h));
+        t.active=true;transfer_=t;
+    }
+    void image_data(const std::uint8_t* p,std::size_t n){
+        auto& t=transfer_;if(!t.active)throw std::out_of_range("GS IMAGE without active upload");
+        const U bytes=t.fmt==0?4:t.fmt==1?3:2;
+        for(std::size_t i=0;i<n;++i){
+            if(!t.active){if(n-i>=16)throw std::out_of_range("excess GS image data");break;}
+            t.partial|=U(p[i])<<(8*t.used++);
+            if(t.used==bytes){write_texel(t.base,t.bw,t.fmt,(t.x+t.index%t.w)&2047,(t.y+t.index/t.w)&2047,t.partial);t.partial=t.used=0;if(++t.index==t.w*t.h)t.active=false;}
+        }
     }
     U blend(U color,U dest,U ctx,U fmt)const{
         if((regs_[0x49]&1)&&!(color&0x80000000u))return color;
@@ -137,6 +165,9 @@ class EeGs {
         case 0x1c:case 0x22:case 0x34:case 0x35:case 0x36:case 0x37:case 0x3c:case 0x3d:regs_[reg]=value;return;
         case 0x3f:return; // TEXFLUSH: no texture cache in software renderer
         case 1:case 0x18:case 0x19:case 0x1a:case 0x1b:case 0x3b:case 0x40:case 0x41:case 0x42:case 0x43:case 0x44:case 0x45:case 0x46:case 0x49:case 0x4a:case 0x4b:case 0x47:case 0x48:case 0x4c:case 0x4d:case 0x4e:case 0x4f:regs_[reg]=value;return;
+        case 0x50:case 0x51:case 0x52:regs_[reg]=value;return;
+        case 0x53:begin_transfer(value);regs_[reg]=value;return;
+        case 0x54:{std::uint8_t bytes[8];for(unsigned j=0;j<8;++j)bytes[j]=std::uint8_t(value>>(8*j));image_data(bytes,8);return;}
         case 0x61:csr_|=2;return;
         case 0x7f:return;
         default:throw std::out_of_range("unsupported GS A+D register "+std::to_string(reg)+" value "+std::to_string(value));
@@ -147,7 +178,9 @@ class EeGs {
         std::size_t i=0;bool eop=false;
         while(i<qwc){Q tag=le64(p+16*i),desc=le64(p+16*i+8);++i;
             unsigned loops=tag&32767,nreg=(tag>>60)&15;if(!nreg)nreg=16;
-            if(((tag>>58)&3)||std::size_t(loops)*nreg>qwc-i)throw std::out_of_range("unsupported/truncated GIF packet");
+            const unsigned fmt=(tag>>58)&3;
+            if(fmt>=2){if(loops>qwc-i)throw std::out_of_range("truncated GIF image");image_data(p+i*16,std::size_t(loops)*16);i+=loops;eop=(tag&0x8000)!=0;continue;}
+            if(fmt||std::size_t(loops)*nreg>qwc-i)throw std::out_of_range("unsupported/truncated GIF packet");
             packed_q_=0x3f800000;
             if(tag&(1ULL<<46))ad(0,(tag>>47)&2047);
             for(unsigned l=0;l<loops;++l)for(unsigned r=0;r<nreg;++r,++i){
@@ -170,6 +203,7 @@ class EeGs {
     }
 public:
     void gif_packet(const std::uint8_t* p,std::size_t qwc){EeGs next=*this;next.parse(p,qwc);*this=std::move(next);}
+    U texture_pixel(U base,U bw,U fmt,U x,U y)const{return read_texel(base,bw,fmt,x,y);}
     U depth_pixel(U base,U bw,U x,U y,U fmt)const{return read_depth(base,bw,x,y,fmt);}
     Q drawing_register(U reg)const{return regs_.at(reg);}
     U framebuffer_pixel(U base,U bw,U x,U y)const{return vram_[pixel_address(base,bw,x,y,false)];}

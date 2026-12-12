@@ -69,5 +69,13 @@ int main(){
     f.gif_packet(p.data(),p.size()/16);check(f.depth_pixel(1,1,0,0,10)==0x1234);
     p.clear();pair((1ULL<<60)|0x8003,14);pair(6,0);pair(0,5);pair(16|(16ULL<<16)|(0x2222ULL<<32),5);
     f.gif_packet(p.data(),p.size()/16);check(f.depth_pixel(1,1,0,0,10)==0x2222&&f.depth_pixel(1,1,1,0,10)==0x1234);
+    // IMAGE upload to a 16-bit texture, with an unaligned-in-page base pointer.
+    EeGs tex;p.clear();pair((1ULL<<60)|0x8004,14);pair((3ULL<<32)|(1ULL<<48)|(2ULL<<56),0x50);pair(0,0x51);pair(4|(2ULL<<32),0x52);pair(0,0x53);
+    pair((2ULL<<58)|0x8001,0);pair(0x4444333322221111ULL,0x8888777766665555ULL);
+    tex.gif_packet(p.data(),p.size()/16);check(tex.texture_pixel(3,1,2,0,0)==0x1111&&tex.texture_pixel(3,1,2,3,0)==0x4444&&tex.texture_pixel(3,1,2,0,1)==0x5555&&tex.texture_pixel(3,1,2,3,1)==0x8888);
+    // 24-bit upload spans quadwords, retaining the fourth byte already in VRAM.
+    p.clear();pair((1ULL<<60)|0x8004,14);pair((32ULL<<32)|(1ULL<<48)|(1ULL<<56),0x50);pair(0,0x51);pair(6|(1ULL<<32),0x52);pair(0,0x53);
+    pair((2ULL<<58)|0x8002,0);for(unsigned j=1;j<=32;++j)p.push_back(B(j));tex.gif_packet(p.data(),p.size()/16);
+    check(tex.texture_pixel(32,1,1,0,0)==0x030201&&tex.texture_pixel(32,1,1,5,0)==0x121110);
     std::cout<<"GS sprite, DMA and triangle checks passed\n";
 }
