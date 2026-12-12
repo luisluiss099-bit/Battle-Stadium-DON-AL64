@@ -5,11 +5,45 @@ using U32=std::uint32_t;using U64=std::uint64_t;
 constexpr U32 auto_address=0xffffffffu;
 constexpr U32 ram_end=static_cast<U32>(ee_ram_size);
 bool in_ram(U32 a,U32 n){return U64(a)+n<=ram_end;}
+void complete(EeCpu& c,U32 result){
+    c.gpr[2].lo=U64(result)|((result&0x80000000u)?0xffffffff00000000ULL:0);
+    c.pc+=4;
+}
+U32 pick_ready(const EeKernel& k){
+    U32 best=0;
+    for(U32 i=1;i<k.threads.size();++i){
+        const auto& t=k.threads[i];
+        if(!t.used||t.state!=ThreadState::ready)continue;
+        if(!best||t.priority<k.threads[best].priority||
+           (t.priority==k.threads[best].priority&&t.ticket<k.threads[best].ticket))best=i;
+    }
+    return best;
+}
+void ready(EeKernel& k,EeThread& t){t.state=ThreadState::ready;t.ticket=k.next_ticket++;}
+void dispatch(EeKernel& k,EeCpu& c,U32 next){
+    k.current=next;k.threads[next].state=ThreadState::running;c=k.threads[next].context;
+}
+void maybe_switch(EeKernel& k,EeCpu& c,bool rotate=false){
+    if(!k.thread_ready)return;
+    U32 next=pick_ready(k);auto& cur=k.threads[k.current];
+    if(!next||k.threads[next].priority>cur.priority||
+       (!rotate&&k.threads[next].priority==cur.priority))return;
+    cur.context=c;ready(k,cur);dispatch(k,c,next);
+}
+U32 pick_waiter(const EeKernel& k,U32 sem){
+    U32 best=0;
+    for(U32 i=1;i<k.threads.size();++i){
+        const auto& t=k.threads[i];
+        if(t.used&&t.state==ThreadState::waiting&&t.waiting_sema==sem&&
+          (!best||t.ticket<k.threads[best].ticket))best=i;
+    }
+    return best;
+}
 }
 const char* syscall_name(std::uint32_t id){
     switch(id){
     case 0x20:return "CreateThread";case 0x21:return "DeleteThread";case 0x22:return "StartThread";
-    case 0x29:return "ChangeThreadPriority";case 0x2f:return "GetThreadId";
+    case 0x23:return "ExitThread";case 0x2b:return "RotateThreadReadyQueue";case 0x29:return "ChangeThreadPriority";case 0x2f:return "GetThreadId";
     case 0x3c:return "SetupThread";case 0x3d:return "SetupHeap";
     case 0x40:return "CreateSema";case 0x41:return "DeleteSema";case 0x42:return "SignalSema";
     case 0x44:return "WaitSema";case 0x45:return "PollSema";
@@ -44,6 +78,7 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         if(e&&(e>=k.image_end||m.read32(e)!=0))return KernelResult::unsupported;
         k.stack_pointer=U32(top);k.stack_low=U32(top-d);
         k.gp=a;k.args=e;k.root=f;k.thread_ready=true;result=k.stack_pointer;
+        auto& main=k.threads[1];main.used=true;main.priority=k.main_priority;main.state=ThreadState::running;
         break;
     }
     case 0x3d:{
@@ -57,10 +92,16 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     }
     case 0x2f:
         if(!k.thread_ready)return KernelResult::invalid;
-        result=1;break; // diagnostic main thread ID
+        result=k.current;break;
     case 0x29:
-        if(!k.thread_ready||b<1||b>127||(a!=0&&a!=1))return KernelResult::unsupported;
-        k.main_priority=b;result=1;break;
+        if(!k.thread_ready||b<1||b>127)return KernelResult::invalid;
+        {const U32 tid=a?a:k.current;
+        if(!tid||tid>=k.threads.size()||!k.threads[tid].used)return KernelResult::invalid;
+        k.threads[tid].priority=b;if(tid==1)k.main_priority=b;result=tid;}
+        break;
+    case 0x2b:
+        if(!k.thread_ready||a!=k.threads[k.current].priority)return KernelResult::unsupported;
+        complete(c,0);maybe_switch(k,c,true);return KernelResult::handled;
     case 0x20:{
         if(!k.thread_ready)return KernelResult::invalid;
         if(!a||(a&3)||!in_ram(a,36))return KernelResult::invalid;
@@ -81,11 +122,26 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         break;
     }
     case 0x21:
-        if(a<2||a>=k.threads.size()||!k.threads[a].used)return KernelResult::invalid;
+        if(a<2||a>=k.threads.size()||!k.threads[a].used||k.threads[a].state!=ThreadState::dormant)return KernelResult::invalid;
         k.threads[a]={};result=a;break;
-    case 0x22:
-        // Starting a thread requires a context switch; never mark it running yet.
-        return KernelResult::unsupported;
+    case 0x22:{
+        if(a<2||a>=k.threads.size()||!k.threads[a].used||k.threads[a].state!=ThreadState::dormant)
+            return KernelResult::invalid;
+        auto& th=k.threads[a];
+        if(th.size<32)return KernelResult::unsupported;
+        th.context={};th.context.pc=th.entry;
+        th.context.gpr[4].lo=b;th.context.gpr[28].lo=th.gp;
+        th.context.gpr[29].lo=th.stack+th.size-16;
+        th.context.gpr[31].lo=0xffffffffu;
+        ready(k,th);result=a;break;
+    }
+    case 0x23:{
+        if(!k.thread_ready||k.current==1)return KernelResult::unsupported;
+        const U32 next=pick_ready(k);
+        if(!next)return KernelResult::would_block;
+        auto& cur=k.threads[k.current];cur.context={};cur.state=ThreadState::dormant;cur.waiting_sema=0;
+        dispatch(k,c,next);return KernelResult::handled;
+    }
     case 0x40:{
         if(!k.thread_ready||!a||(a&3)||!in_ram(a,24))return KernelResult::invalid;
         const U32 maximum=m.read32(a+4),initial=m.read32(a+8);
@@ -100,20 +156,29 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     case 0x41:case 0x42:case 0x44:case 0x45:{
         if(!a||a>=k.semas.size()||!k.semas[a].used)return KernelResult::invalid;
         auto& s=k.semas[a];result=a;
-        if(id==0x41)s={};
-        else if(id==0x42){
-            if(s.count==s.maximum)return KernelResult::invalid;
-            ++s.count;
+        if(id==0x41){
+            if(pick_waiter(k,a))return KernelResult::unsupported;
+            s={};
+        }else if(id==0x42){
+            const U32 waiter=pick_waiter(k,a);
+            if(waiter){auto& th=k.threads[waiter];th.waiting_sema=0;ready(k,th);}
+            else{if(s.count==s.maximum)return KernelResult::invalid;++s.count;}
         }else if(s.count){--s.count;}
-        else if(id==0x44){return KernelResult::would_block;}
+        else if(id==0x44){
+            const U32 next=pick_ready(k);
+            if(!next)return KernelResult::would_block;
+            auto& cur=k.threads[k.current];complete(c,a);cur.context=c;
+            cur.state=ThreadState::waiting;cur.waiting_sema=a;cur.ticket=k.next_ticket++;
+            dispatch(k,c,next);return KernelResult::handled;
+        }
         else {result=0xffffffffu;}
         break;
     }
     case 0x7f:result=ram_end;break;
     default:return KernelResult::unsupported;
     }
-    c.gpr[2].lo=std::uint64_t(result)|((result&0x80000000u)?0xffffffff00000000ULL:0);
-    c.pc+=4;
+    complete(c,result);
+    maybe_switch(k,c);
     return KernelResult::handled;
 }
 }

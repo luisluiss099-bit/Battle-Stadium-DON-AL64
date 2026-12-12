@@ -1,4 +1,4 @@
-# Battle Stadium D.O.N AL64 — v0.0.7
+# Battle Stadium D.O.N AL64 — v0.0.8
 
 Independent Android Legacy static recompilation prototype targeting Android ARM64. Not a playable port or APK. No code from another Battle Stadium D.O.N port is included. Users must provide their own original PS2 game files locally. Do not commit the disc image, original executable, assets, generated game code or compiled game code.
 

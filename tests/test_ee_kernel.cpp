@@ -61,7 +61,7 @@ int main(){
     auto thread=std::uint32_t(c.gpr[2].lo);
     check(thread>=2&&explicit_k.threads[thread].used);
     check(call(0x20,0x2100)==KernelResult::invalid); // overlapping stack
-    prev=c.pc;check(call(0x22,thread)==KernelResult::unsupported&&c.pc==prev);
+    // Delete a dormant descriptor before scheduling tests in the separate suite.
     check(call(0x21,thread)==KernelResult::handled&&!explicit_k.threads[thread].used);
     prev=c.pc;check(call(0x77)==KernelResult::unsupported&&c.pc==prev);
     check(std::string(syscall_name(0x77))=="SifSetDma");
