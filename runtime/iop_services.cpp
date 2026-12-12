@@ -31,7 +31,7 @@ U IopServices::allocate(U size,U mode,U requested){
     for(const auto& [base,len]:allocations_)if(Q(addr)<Q(base)+len&&Q(base)<Q(addr)+size)return 0;
     allocations_.emplace(addr,size);std::fill_n(ram_.begin()+addr,size,0);return addr;
 }
-bool IopServices::release(U addr){return allocations_.erase(addr)==1;}
+bool IopServices::release(U addr){return !(machine_&&addr==module_stack_base)&&!resident_modules_.count(addr)&&allocations_.erase(addr)==1;}
 bool IopServices::read_sectors(U lba,U count,U destination){
     if(!disc_||!count||Q(count)*2048>heap_end||!range(destination,count*2048,heap_end))return false;
     Bytes data(std::size_t(count)*2048);try{disc_->read_sectors(lba,count,data.data());}catch(const std::exception&){return false;}
@@ -79,6 +79,7 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
                 if(it==modules.end()||it->size<52||get(data,it->offset)!=0x464c457fu)return {};
             }
             const auto loadfile=std::find_if(modules.begin(),modules.end(),[](const auto& e){return e.name=="LOADFILE";});
+            if(loadfile==modules.end())return {};
             const std::string marker="PsIIloadfile";
             auto end=data.begin()+loadfile->offset+loadfile->size;
             auto mark=std::search(data.begin()+loadfile->offset,end,marker.begin(),marker.end());
@@ -88,7 +89,7 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
         }catch(const std::exception&){return {};}
         // Reset the native HLE services after validation. BOOTEND refers only
         // to this native service environment; no IRX instruction execution.
-        std::fill(ram_.begin(),ram_.end(),0);allocations_.clear();reply_.clear();
+        std::fill(ram_.begin(),ram_.end(),0);allocations_.clear();reply_.clear();machine_.reset();resident_modules_.clear();next_module_id_=32;
         ee_receive_=0;rpc_ready_=false;cdvd_ready_=false;media_mode_=0;cdvd_error_=0;
         ee.sif().iop_reset();reboot_ticks_=64;
         return ++last_dma_;
@@ -169,12 +170,27 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
             const U addr=get(data,0);auto it=allocations_.find(addr);
             if(it==allocations_.end()){last_error_="LOADFILE: invalid module allocation";return {};}
             try{
-                Bytes raw(ram_.begin()+addr,ram_.begin()+addr+it->second);
-                auto image=relocate_irx(raw,0x20000);auto startup=trial_iop_start(image);
-                last_error_="IRX "+image.name+" trial steps="+std::to_string(startup.steps)+" stop="+std::to_string(static_cast<int>(startup.stop))+" "+startup.detail;
-            }catch(const std::exception& e){last_error_=e.what();}
-            // Trial state is isolated; no module ID is returned or published.
-            return {};
+                const U arglen=get(data,4);if(arglen>252){last_error_="LOADFILE argument length";return {};}
+                Bytes args(data.begin()+260,data.begin()+260+arglen),raw(ram_.begin()+addr,ram_.begin()+addr+it->second);
+                auto estimate=relocate_irx(raw,0x10000);
+                auto alloc=allocations_;auto ram=ram_;auto machine=machine_.value_or(IopMachine{});
+                const U size=(U(estimate.bytes.size())+15)&~15u;
+                if(!machine_){
+                    for(const auto& [base,len]:alloc)if(Q(base)+len>module_stack_base)throw std::runtime_error("IOP stack reservation overlaps allocation");
+                    alloc.emplace(module_stack_base,heap_end-module_stack_base);
+                }
+                U base=heap_start;
+                for(const auto& [p,len]:alloc){if(Q(base)+size<=p)break;base=p+len;}
+                if(Q(base)+size>module_stack_base)throw std::runtime_error("IOP module heap exhausted");
+                alloc.emplace(base,size);
+                auto image=relocate_irx(raw,base);machine.set_sif_initialized(rpc_ready_);auto startup=machine.load(image,ram,args);
+                if((startup.stop!=IopStartResult::Stop::returned&&startup.stop!=IopStartResult::Stop::quiescent)||startup.result!=0){
+                    last_error_="IRX "+image.name+" steps="+std::to_string(startup.steps)+" stop="+std::to_string(static_cast<int>(startup.stop))+" result="+std::to_string(startup.result)+" "+startup.detail;return {};
+                }
+                // Only return a positive ID for an actually initialized, retained module.
+                machine_=std::move(machine);ram_=std::move(ram);allocations_=std::move(alloc);
+                const U id=next_module_id_++;resident_modules_.emplace(base,id);put(result,0,id);put(result,4,startup.result);
+            }catch(const std::exception& e){last_error_=e.what();return {};}
         }else return {};
         if(n)ee.write(recv,result.data(),n);
         response.resize(64);put(response,0,64);put(response,8,0x80000008u);

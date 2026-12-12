@@ -1,11 +1,12 @@
 #pragma once
 #include "ee_memory.hpp"
 #include "iso_disc.hpp"
+#include "iop_start.hpp"
 #include <memory>
 #include <map>
 namespace al64 {
 // Native HLE endpoint for a bounded subset of the SIF command protocol.
-// Module startup trials execute in an isolated R3000A model; no resident IOP kernel.
+// Native services plus a restricted resident R3000A module environment.
 class IopServices {
     using U=std::uint32_t;
     static constexpr U mailbox=0x1000, heap_start=0x10000, heap_end=0x200000;
@@ -18,6 +19,10 @@ class IopServices {
     std::vector<RomEntry> boot_modules_;
     std::map<U,U> allocations_;
     std::vector<std::uint8_t> reply_;
+    std::optional<IopMachine> machine_;
+    std::map<U,U> resident_modules_;
+    U next_module_id_=32;
+    static constexpr U module_stack_base=0x1c0000;
     U allocate(U size,U mode=0,U requested=0);
     bool release(U addr);
 public:

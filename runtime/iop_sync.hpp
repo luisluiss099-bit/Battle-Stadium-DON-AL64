@@ -1,0 +1,78 @@
+#pragma once
+#include "iop_cpu.hpp"
+#include <array>
+#include <algorithm>
+#include <cstdint>
+#include <stdexcept>
+namespace al64 {
+// Cooperative IOP scheduler: all guest contexts remain in this instance.
+class IopSync {
+public:
+    using U=std::uint32_t;
+    enum class State {free,dormant,ready,running,event,sema,finished};
+    struct Thread {IopCpu cpu{};State state=State::free;U entry=0,sp=0,gp=0,priority=0,id=0,bits=0,mode=0,out=0;std::uint64_t ticket=0;};
+    struct Event {bool used=false;U attr=0,bits=0;};
+    struct Sema {bool used=false;U attr=0,count=0,max=0;};
+    std::array<Thread,32> threads{};
+    std::array<Event,64> events{};
+    std::array<Sema,64> semas{};
+    U current=1;
+    static constexpr U return_pc=0xfffffff0u;
+private:
+    U bottom_,top_;
+    std::uint64_t ticket_=1;
+    void ready(Thread& t){t.state=State::ready;t.ticket=ticket_++;}
+    static void require(bool b){if(!b)throw std::runtime_error("invalid IOP synchronization request");}
+    static bool match(U value,U mask,U mode){return (mode&1)?(value&mask)!=0:(value&mask)==mask;}
+    template<class T> static U slot(const T& a){for(U i=1;i<a.size();++i)if(!a[i].used)return i;throw std::runtime_error("IOP object table full");}
+    static bool ramword(U p){return !(p&3)&&p<=0x1ffffc;}
+public:
+    IopSync(U bottom,U top,U entry,U gp){
+        require(bottom<=top&&top<=0x1f0000);
+        bottom_=bottom;top_=top;
+        auto& t=threads[1];t.state=State::running;t.priority=64;t.cpu.pc=entry;t.cpu.r[28]=gp;t.cpu.r[29]=0x1fffe0;t.cpu.r[31]=return_pc;
+    }
+    void restart_main(U entry,U gp){
+        require(threads[1].state==State::finished);
+        auto& t=threads[1];t={};t.state=State::running;t.priority=64;t.cpu.pc=entry;t.cpu.r[28]=gp;t.cpu.r[29]=0x1fffe0;t.cpu.r[31]=return_pc;current=1;
+    }
+    IopCpu& cpu(){return threads.at(current).cpu;}
+    static void complete(IopCpu& c,U value){if(c.load_reg&&c.load_reg!=2)c.r[c.load_reg]=c.load_value;c.load_reg=0;c.r[2]=value;c.pc=c.r[31];}
+    U create_thread(U attr,U entry,U size,U priority,U gp){
+        require((attr==0x02000000u||attr==0x01000000u)&&entry&&!(entry&3)&&entry<bottom_&&size>=64&&size<=0x100000&&priority>=1&&priority<=126);
+        size=(size+15)&~15u;require(top_-bottom_>=size);
+        U id=2;while(id<threads.size()&&threads[id].state!=State::free)++id;require(id<threads.size());
+        auto& t=threads[id];t.state=State::dormant;t.entry=entry;t.priority=priority;t.sp=top_-16;t.gp=gp;top_-=size;return id;
+    }
+    void start_thread(U id,U arg){require(id>1&&id<threads.size()&&threads[id].state==State::dormant);auto& t=threads[id];t.cpu={};t.cpu.pc=t.entry;t.cpu.r[4]=arg;t.cpu.r[28]=t.gp;t.cpu.r[29]=t.sp;t.cpu.r[31]=return_pc;ready(t);}
+    U create_event(U attr,U bits){require(attr==0||attr==2);U id=slot(events);events[id]={true,attr,bits};return id;}
+    U create_sema(U attr,U initial,U max){require(attr<=1&&max&&max<=0x7fffffffu&&initial<=max);U id=slot(semas);semas[id]={true,attr,initial,max};return id;}
+    void event_clear(U id,U bits){require(id&&id<events.size()&&events[id].used);events[id].bits&=bits;}
+    void event_set(U id,U bits,const IopCpu::Write& write){
+        require(id&&id<events.size()&&events[id].used);auto& e=events[id];e.bits|=bits;
+        for(;;){U best=0;for(U i=1;i<threads.size();++i){const auto& t=threads[i];if(t.state==State::event&&t.id==id&&match(e.bits,t.bits,t.mode)&&(!best||t.ticket<threads[best].ticket))best=i;}if(!best)break;
+            auto& t=threads[best];if(t.out)write(t.out,e.bits,4);if(t.mode&16)e.bits=0;ready(t);
+        }
+    }
+    void event_wait(U id,U bits,U mode,U out,const IopCpu::Write& write){
+        require(id&&id<events.size()&&events[id].used&&bits&&!(mode&~17u)&&(!out||ramword(out)));
+        auto& e=events[id];auto& t=threads[current];
+        if(match(e.bits,bits,mode)){if(out)write(out,e.bits,4);if(mode&16)e.bits=0;complete(t.cpu,0);return;}
+        if(!e.attr)for(auto& x:threads)require(x.state!=State::event||x.id!=id);
+        complete(t.cpu,0);t.id=id;t.bits=bits;t.mode=mode;t.out=out;t.ticket=ticket_++;t.state=State::event;
+    }
+    void sema_wait(U id){require(id&&id<semas.size()&&semas[id].used);auto& s=semas[id];auto& t=threads[current];complete(t.cpu,0);if(s.count){--s.count;return;}t.id=id;t.ticket=ticket_++;t.state=State::sema;}
+    void sema_signal(U id){
+        require(id&&id<semas.size()&&semas[id].used);auto& s=semas[id];U best=0;
+        for(U i=1;i<threads.size();++i){auto& t=threads[i];if(t.state!=State::sema||t.id!=id)continue;if(!best||(s.attr&&t.priority<threads[best].priority)||((!s.attr||t.priority==threads[best].priority)&&t.ticket<threads[best].ticket))best=i;}
+        if(best)ready(threads[best]);else{require(s.count<s.max);++s.count;}
+    }
+    void finish(){threads[current].state=State::finished;}
+    bool schedule(bool allow_preempt=true){
+        U next=0;for(U i=1;i<threads.size();++i){auto& t=threads[i];if(t.state==State::ready&&(!next||t.priority<threads[next].priority||(t.priority==threads[next].priority&&t.ticket<threads[next].ticket)))next=i;}
+        auto& cur=threads[current];if(cur.state==State::running){if(!allow_preempt||!next||threads[next].priority>=cur.priority)return true;ready(cur);}
+        if(!next)return false;current=next;threads[next].state=State::running;return true;
+    }
+    U waiting()const{U n=0;for(auto& t:threads)if(t.state==State::event||t.state==State::sema)++n;return n;}
+};
+}

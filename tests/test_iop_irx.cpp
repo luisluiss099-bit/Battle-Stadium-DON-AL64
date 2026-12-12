@@ -2,7 +2,8 @@
 #include <iostream>
 #include <cstring>
 using U=std::uint32_t;using B=std::uint8_t;
-void check(bool ok){if(!ok)throw std::runtime_error("IOP IRX check");}
+void check_at(bool ok,int line){if(!ok)throw std::runtime_error("IOP IRX check line "+std::to_string(line));}
+#define check(b) check_at((b),__LINE__)
 void put(std::vector<B>& b,U p,U w,unsigned n=4){for(unsigned i=0;i<n;++i)b.at(p+i)=B(w>>(8*i));}
 int main(){
     std::vector<B> f(0x220);put(f,0,0x464c457f);f[4]=f[5]=f[6]=1;put(f,16,0xff80,2);put(f,18,8,2);put(f,20,1);put(f,28,52);put(f,32,0x180);put(f,40,52,2);put(f,42,32,2);put(f,44,2,2);put(f,46,40,2);put(f,48,2,2);
@@ -14,7 +15,7 @@ int main(){
     auto image=al64::relocate_irx(f,0x20000);check(image.name=="test"&&image.entry==0x20000&&image.bytes.size()==80&&image.bytes[64]==0);
     check(image.bytes[12]==0x20&&image.bytes[14]==2&&image.imports.at(0x20024).ordinal==4);
     auto start=al64::trial_iop_start(image);check(start.stop==al64::IopStartResult::Stop::returned&&start.result==42&&start.steps==3);
-    image.entry=0x20024;start=al64::trial_iop_start(image);check(start.stop==al64::IopStartResult::Stop::import&&start.detail=="testlib:4");
+    image.entry=0x20024;start=al64::trial_iop_start(image);check(start.stop==al64::IopStartResult::Stop::import&&start.detail.rfind("testlib:4 ",0)==0);
     f[0]=0;bool bad=false;try{al64::relocate_irx(f,0x20000);}catch(const std::exception&){bad=true;}check(bad);
     // A load is visible after, not during, the next instruction.
     std::vector<B> ram(128);put(ram,0,0x8c010040);put(ram,4,0x24220001);put(ram,8,0x24230001);put(ram,64,7);
