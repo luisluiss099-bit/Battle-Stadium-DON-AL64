@@ -1,11 +1,97 @@
 #include "ee_cpu.hpp"
 #include "ee_kernel.hpp"
+#include "game_session.hpp"
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <iomanip>
 #include <iterator>
 #include <string>
+// Host verification of the same scanout/input path used by the Android JNI.
+// Game data and captured frames stay local; never include them in releases.
+namespace {
+using U64=std::uint64_t;
+U64 parse_steps(const char* arg){
+    std::string value(arg);std::size_t pos=0;
+    if(value.empty()||value.find_first_not_of("0123456789")!=std::string::npos)
+        throw std::invalid_argument("expected unsigned decimal iteration count");
+    auto n=std::stoull(value,&pos);
+    if(pos!=value.size()||!n)throw std::invalid_argument("iteration count must be positive");
+    return n;
+}
+void dump_session_frame(al64::GameSession& game,const std::string& prefix){
+    auto frame=game.frame();
+    if(frame.argb.empty()){
+        std::cout<<"checkpoint="<<game.iterations()<<" no new scanout\n";
+        return;
+    }
+    auto path=prefix+"-"+std::to_string(game.iterations())+".ppm";
+    std::ofstream out(path,std::ios::binary);
+    if(!out)throw std::runtime_error("cannot open scanout output");
+    out<<"P6\n"<<frame.width<<" "<<frame.height<<"\n255\n";
+    std::vector<char> rgb;rgb.reserve(frame.argb.size()*3);
+    for(auto p:frame.argb){
+        rgb.push_back(static_cast<char>((p>>16)&255));
+        rgb.push_back(static_cast<char>((p>>8)&255));
+        rgb.push_back(static_cast<char>(p&255));
+    }
+    out.write(rgb.data(),static_cast<std::streamsize>(rgb.size()));
+    out.close();
+    if(!out)throw std::runtime_error("cannot write scanout");
+    std::cout<<"checkpoint="<<game.iterations()<<" scanout="<<frame.width<<"x"<<frame.height<<" "<<path<<"\n";
+}
+int session_probe(int argc,char** argv){
+    if(argc!=6&&argc!=7){
+        std::cerr<<"usage: ee_probe --session local.iso-or-elf max_steps capture_every output_prefix [start_at]\n";
+        return 2;
+    }
+    const auto budget=parse_steps(argv[3]), interval=parse_steps(argv[4]);
+    const auto start=argc==7?parse_steps(argv[6]):budget;
+    const U64 pulse_on=10000000, pulse_period=100000000;
+    std::ifstream in(argv[2],std::ios::binary);
+    if(!in)throw std::runtime_error("cannot open local ISO or ELF");
+    al64::GameSession game([&](U64 off,std::uint8_t* dst,std::size_t n){
+        in.clear();in.seekg(static_cast<std::streamoff>(off));
+        if(!in.read(reinterpret_cast<char*>(dst),static_cast<std::streamsize>(n)))
+            throw std::runtime_error("short disc read");
+    });
+    U64 next=std::min(interval,budget), audio_samples=0, nonzero=0;
+    unsigned peak=0;
+    while(game.iterations()<budget){
+        const auto now=game.iterations();
+        U64 step=std::min<U64>(1000000,next-now);
+        bool pressed=false;
+        if(now<start)step=std::min(step,start-now);
+        else if(argc==7){
+            const auto phase=(now-start)%pulse_period;
+            pressed=phase<pulse_on;
+            step=std::min(step,(pressed?pulse_on:pulse_period)-phase);
+        }
+        game.set_buttons(pressed?8:0);
+        const bool ok=game.run(static_cast<unsigned>(step));
+        const auto pcm=game.audio();
+        audio_samples+=pcm.size();
+        for(auto p:pcm){
+            if(p)++nonzero;
+            const unsigned magnitude=p<0?unsigned(-int(p)):unsigned(p);
+            peak=std::max(peak,magnitude);
+        }
+        if(!ok||game.iterations()==next){
+            dump_session_frame(game,argv[5]);
+            std::cout<<"audio_samples="<<audio_samples<<" nonzero="<<nonzero<<" peak="<<peak<<"\n"<<std::flush;
+            if(!ok){std::cout<<game.fault()<<"\n";return 1;}
+            if(next==budget)break;
+            next+=std::min(interval,budget-next);
+        }
+    }
+    std::cout<<"session iteration budget reached: "<<game.iterations()<<"\n";
+    return 0;
+}
+}
 int main(int argc,char**argv){
+    if(argc>1&&std::string(argv[1])=="--session"){
+        try{return session_probe(argc,argv);}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 2;}
+    }
     if(argc!=2&&argc!=3){std::cerr<<"usage: ee_probe local.iso-or-elf [max_steps]\n";return 2;}
     try{
         unsigned long count=argc==3?std::stoul(argv[2]):1000;
