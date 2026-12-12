@@ -5,6 +5,7 @@
 #include <utility>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 namespace al64 {
 // Bounded GS software sprite and untextured triangle rasterizer; not cycle accurate.
 class EeGs {
@@ -40,7 +41,7 @@ class EeGs {
             U zi=pixel_address(zbuf&511,bw,x,y,true),fi=pixel_address(frame&511,bw,x,y,false);
             U zt=(test>>17)&3,old=zt>1?vram_[zi]&zmask:0,depth=z&zmask;
             if(!zt||(zt==2&&depth<old)||(zt==3&&depth<=old))continue;
-            vram_[fi]=(vram_[fi]&mask)|(color&~mask);
+            vram_[fi]=(vram_[fi]&mask)|((color|((regs_[0x4a + ctx]&1)?0x80000000u:0u))&~mask);
             if(!(zbuf&(1ULL<<32)))vram_[zi]=(vram_[zi]&~zmask)|depth;
         }
     }
@@ -80,7 +81,7 @@ class EeGs {
             if((zt==2&&depth<old)||(zt==3&&depth<=old))continue;
             U color=flat;
             if(prim&8){color=0;for(unsigned sh=0;sh<32;sh+=8)color|=(mix((v[0].c>>sh)&255,(v[1].c>>sh)&255,(v[2].c>>sh)&255)&255)<<sh;}
-            vram_[fi]=(vram_[fi]&mask)|(color&~mask);
+            vram_[fi]=(vram_[fi]&mask)|((color|((regs_[0x4a + ctx]&1)?0x80000000u:0u))&~mask);
             if(!(zbuf&(1ULL<<32)))vram_[zi]=(vram_[zi]&~zmask)|depth;
         }
     }
@@ -91,10 +92,15 @@ class EeGs {
             if((primitive()&7)==3){triangle_[triangle_count_++]={value,U(regs_[1])};if(triangle_count_==3){triangle();triangle_count_=0;}return;}
             if((primitive()&7)!=6)throw std::out_of_range("unsupported GS primitive");
             if(!have_vertex_){vertex_=value;have_vertex_=true;}else{sprite(vertex_,value);have_vertex_=false;}return;
-        case 1:case 0x18:case 0x19:case 0x1a:case 0x1b:case 0x3b:case 0x40:case 0x41:case 0x42:case 0x43:case 0x45:case 0x46:case 0x47:case 0x48:case 0x4c:case 0x4d:case 0x4e:case 0x4f:regs_[reg]=value;return;
+        // Store texture state even before texture sampling is supported.
+        // Textured draw calls still reject explicitly.
+        case 0x06:case 0x07:case 0x08:case 0x09:case 0x14:case 0x15:case 0x16:case 0x17:
+        case 0x1c:case 0x22:case 0x34:case 0x35:case 0x36:case 0x37:case 0x3c:case 0x3d:regs_[reg]=value;return;
+        case 0x3f:return; // TEXFLUSH: no texture cache in software renderer
+        case 1:case 0x18:case 0x19:case 0x1a:case 0x1b:case 0x3b:case 0x40:case 0x41:case 0x42:case 0x43:case 0x44:case 0x45:case 0x46:case 0x49:case 0x4a:case 0x4b:case 0x47:case 0x48:case 0x4c:case 0x4d:case 0x4e:case 0x4f:regs_[reg]=value;return;
         case 0x61:csr_|=2;return;
         case 0x7f:return;
-        default:throw std::out_of_range("unsupported GS A+D register");
+        default:throw std::out_of_range("unsupported GS A+D register "+std::to_string(reg)+" value "+std::to_string(value));
         }
     }
     static Q le64(const std::uint8_t* p){Q v=0;for(unsigned i=0;i<8;++i)v|=Q(p[i])<<(i*8);return v;}
@@ -120,6 +126,7 @@ class EeGs {
     }
 public:
     void gif_packet(const std::uint8_t* p,std::size_t qwc){EeGs next=*this;next.parse(p,qwc);*this=std::move(next);}
+    Q drawing_register(U reg)const{return regs_.at(reg);}
     U framebuffer_pixel(U base,U bw,U x,U y)const{return vram_[pixel_address(base,bw,x,y,false)];}
     static bool handles(U a){U p=a&~7u;return (p>=0x12000000u&&p<=0x120000e0u&&!(p&15))||p==0x12001000u||p==0x12001010u||p==0x12001040u||p==0x12001080u;}
     Q read(U a)const{

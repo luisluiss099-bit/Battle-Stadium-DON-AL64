@@ -94,5 +94,19 @@ int main(){
     require(image.memory.read32(0x8000)==0xdeadbeef&&image.memory.read32(0x8010)==0x01234567&&image.memory.read32(0x1000d020)==0&&(image.memory.read32(0x1000e010)&256),"SPR DMA from scratchpad");
     write32(0x1000d410,0x8000);write32(0x1000d480,0x100);write32(0x1000d420,2);write32(0x1000d400,0x100);
     require(image.memory.read32(0x70000100)==0xdeadbeef&&image.memory.read32(0x70000110)==0x01234567&&(image.memory.read32(0x1000e010)&512),"SPR DMA to scratchpad");
+    // VIF V4-32 skipping, wrapping and microprogram upload, transactional on error.
+    EeGraphicsControl vg;std::vector<std::uint8_t> vpacket(40);put(vpacket,0,0x01000102);put(vpacket,4,0x6c0203ff);
+    for(unsigned j=0;j<8;++j)put(vpacket,8+j*4,j+1);
+    vg.stream(0x10005000,vpacket.data(),vpacket.size(),nullptr);
+    require(vg.vu_data(1,1023,3)==4&&vg.vu_data(1,1,0)==5&&vg.vu_data(1,0,0)==0,"VU unpack skip and wrap");
+    vpacket.resize(12);put(vpacket,0,0x4a010002);put(vpacket,4,0x11223344);put(vpacket,8,0x55667788);
+    vg.stream(0x10005000,vpacket.data(),vpacket.size(),nullptr);require(vg.vu_micro(1,4)==0x11223344&&vg.vu_micro(1,5)==0x55667788,"VU MPG upload");
+    vpacket.resize(16);put(vpacket,4,0xdeadbeef);put(vpacket,12,0x14000000);rejected([&]{vg.stream(0x10005000,vpacket.data(),vpacket.size(),nullptr);});require(vg.vu_micro(1,4)==0x11223344,"VU MPG rollback");
+    // Mask selects data, row, column, and write-protect per lane.
+    vpacket.assign(72,0);put(vpacket,0,0x01000101);put(vpacket,4,0x30000000);put(vpacket,24,0x31000000);
+    for(unsigned j=0;j<4;++j){put(vpacket,8+j*4,100+j);put(vpacket,28+j*4,200+j);}
+    put(vpacket,44,0x20000000);put(vpacket,48,0xe4);put(vpacket,52,0x7c0103ff);for(unsigned j=0;j<4;++j)put(vpacket,56+j*4,300+j);
+    vg.stream(0x10005000,vpacket.data(),vpacket.size(),nullptr);
+    require(vg.vu_data(1,1023,0)==300&&vg.vu_data(1,1023,1)==101&&vg.vu_data(1,1023,2)==200&&vg.vu_data(1,1023,3)==4,"VU mask sources");
     std::cout<<"EE memory and ELF loader checks passed\n";
 }

@@ -63,11 +63,12 @@ int main(){
     check(c.fpr[5]==0x3f400000u&&c.fpr[6]==0xbfc00000u);
     check(m.read32(0x300)==0xffffffffu&&m.read32(0x30c)==0xffffffffu&&m.read8(0x310)==5);
     c.fpr[2]=0;word(m,0x1064,cop(2,1,5,3));
-    check(step(c,m).stop==Stop::unsupported&&c.pc==0x1064&&c.fpr[5]==0x3f400000u);
+    check(step(c,m).stop==Stop::none&&c.pc==0x1068&&c.fpr[5]==0x7fffffffu&&(c.fcr31&0x10020)==0x10020);
+    c.pc=0x1064;
     c.fpr[2]=0x7f800000u;word(m,0x1064,cop(2,1,5,0));
-    check(step(c,m).stop==Stop::unsupported&&c.pc==0x1064);
-    c.fpr[2]=1;check(step(c,m).stop==Stop::unsupported);
-    word(m,0x1064,i(31,0,5,0x301));check(step(c,m).stop==Stop::unsupported);
+    check(step(c,m).stop==Stop::none&&c.fpr[5]==0x7f800000u);
+    c.pc=0x1064;c.fpr[2]=1;check(step(c,m).stop==Stop::none&&c.fpr[5]==0x3fc00000u);
+    c.pc=0x1064;word(m,0x1064,i(31,0,5,0x301));check(step(c,m).stop==Stop::unsupported);
     c.pc=0x2000;c.delay=false;c.gpr[1].lo=1;c.gpr[2].lo=2;
     word(m,0x2000,i(20,1,2,2));word(m,0x2004,i(9,0,3,99));word(m,0x2008,r(1,0,3,10));
     check(step(c,m).stop==Stop::none&&c.pc==0x2008&&!c.delay);
@@ -147,7 +148,7 @@ int main(){
     c.gpr[2].lo=0;word(m,0x2188,(28u<<26)|(1u<<21)|(2u<<16)|0x1a);check(step(c,m).stop==Stop::none&&c.lo1==1&&c.hi1==0xfffffffffffffff9ULL);
     c.pc=0x21c0;c.delay=false;c.fpr[2]=0x40800000;word(m,0x21c0,cop(2,0,3,4));
     check(step(c,m).stop==Stop::none&&c.fpr[3]==0x40000000);
-    c.fpr[2]=0xbf800000;word(m,0x21c4,cop(2,0,3,4));check(step(c,m).stop==Stop::unsupported&&c.fpr[3]==0x40000000);
+    c.fpr[2]=0xbf800000;word(m,0x21c4,cop(2,0,3,4));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x3f800000&&(c.fcr31&0x20040)==0x20040);
     c.pc=0x2200;c.fpr[1]=0xbf800000;c.fpr[2]=0x40000000;
     word(m,0x2200,cop(2,1,3,0x28));word(m,0x2204,cop(2,1,4,0x29));
     check(step(c,m).stop==Stop::none&&c.fpr[3]==0x40000000);
@@ -167,5 +168,14 @@ int main(){
     check(step(c,m).stop==Stop::none&&step(c,m).stop==Stop::none&&c.gpr[7].lo==c.gpr[8].lo&&c.gpr[7].hi==c.gpr[8].hi);
     c.fpu_acc=0x3f800000;c.fpr[1]=0x40000000;c.fpr[2]=0x40400000;
     word(m,0x225c,cop(2,1,3,0x1c));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x40e00000);
+    // EE DIV.S special values and current/sticky flags, independent of host IEEE.
+    c.pc=0x2260;c.fpr[1]=0x80000000;c.fpr[2]=1;c.fcr31=0;
+    word(m,0x2260,cop(2,1,3,3));check(step(c,m).stop==Stop::none&&c.fpr[3]==0xffffffffu&&(c.fcr31&0x20040)==0x20040);
+    c.fpr[1]=0x7f800000;c.fpr[2]=0x40000000;word(m,0x2264,cop(2,1,3,3));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x7f000000&&(c.fcr31&0x3c000)==0&&(c.fcr31&0x40));
+    c.fpr[1]=0x00800000;c.fpr[2]=0x40000000;word(m,0x2268,cop(2,1,3,3));check(step(c,m).stop==Stop::none&&c.fpr[3]==0&&(c.fcr31&0x4008)==0x4008);
+    c.fpr[1]=0x7fffffff;c.fpr[2]=0x3f000000;word(m,0x226c,cop(2,1,3,3));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x7fffffffu&&(c.fcr31&0x8010)==0x8010);
+    c.pc=0x2270;c.fpr[2]=0x7f800000;word(m,0x2270,cop(2,0,3,4));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x5f800000);
+    c.fpr[2]=0x7fffffff;c.fpr[1]=0x3f800000;word(m,0x2274,cop(2,1,3,0x28));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x7fffffff);
+    word(m,0x2278,cop(0,2,3,0x24));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x7fffffff);
     std::cout<<"EE CPU checks passed\n";
 }

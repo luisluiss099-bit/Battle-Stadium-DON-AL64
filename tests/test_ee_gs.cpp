@@ -30,5 +30,8 @@ int main(){
     U color=g.framebuffer_pixel(0,1,0,0);check((color&255)>100&&((color>>8)&255)>0&&((color>>16)&255)>0&&(color>>24)==128);
     // A textured triangle remains unsupported and rolls back all packet changes.
     p[16]=0x13;rejected=false;try{g.gif_packet(p.data(),p.size()/16);}catch(const std::out_of_range&){rejected=true;}check(rejected&&g.framebuffer_pixel(0,1,0,0)==color);
+    p.clear();pair((1ULL<<60)|0x8004,14);pair(0x123,0x08);pair(0x456,0x06);pair(0,0x49);pair(1,0x4a);g.gif_packet(p.data(),p.size()/16);
+    check(g.drawing_register(8)==0x123&&g.drawing_register(6)==0x456&&g.drawing_register(0x4a)==1);
+    p.clear();pair((1ULL<<60)|0x8004,14);pair(6,0);pair(0x00112233,1);pair(0,5);pair(16|(16ULL<<16),5);g.gif_packet(p.data(),p.size()/16);check(g.framebuffer_pixel(0,1,0,0)==0x80112233);
     std::cout<<"GS sprite, DMA and triangle checks passed\n";
 }

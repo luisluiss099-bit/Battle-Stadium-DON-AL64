@@ -8,27 +8,25 @@ using U32=std::uint32_t; using U64=std::uint64_t;
 U64 sx32(U32 x){return U64(x) | ((x&0x80000000u)?0xffffffff00000000ULL:0);}
 U64 sx16(U32 x){return U64(x&0xffffu) | ((x&0x8000u)?0xffffffffffff0000ULL:0);}
 bool lt(U64 a,U64 b){return (a^(1ULL<<63))<(b^(1ULL<<63));}
-// Diagnostic subset only: ordinary IEEE finite values, excluding subnormal
-// inputs/results. Finite inexact arithmetic is approximated toward zero. EE flags and non-IEEE extrema are
-// not modelled. Unsupported inputs stop before changing architectural state.
-bool normal_or_zero(U32 x) {
-    const U32 exponent=x&0x7f800000u;
-    return exponent!=0x7f800000u && (exponent!=0 || !(x&0x007fffffu));
-}
 float as_float(U32 x){float f;std::memcpy(&f,&x,4);return f;}
 U32 bits(float f){U32 x;std::memcpy(&x,&f,4);return x;}
-bool arithmetic(U32 a,U32 b,U32 op,U32& result){
-    static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559);
-    if(!normal_or_zero(a)||!normal_or_zero(b))return false;
-    double x=as_float(a),y=as_float(b),z=0;
+// Approximate the EE extended finite format using double intermediates.
+// The EE's hardware-specific least significant bit rounding is not reproduced.
+double ee_value(U32 v){unsigned e=(v>>23)&255;double mag=e?std::ldexp(double(0x800000u|(v&0x7fffffu)),int(e)-150):0.0;return v&0x80000000u?-mag:mag;}
+U32 ee_pack(double z,U32* flags=nullptr){
+    const U32 sign=std::signbit(z)?0x80000000u:0;const double mag=std::fabs(z);
+    if(!mag)return sign;
+    int e=0;const double f=std::frexp(mag,&e);const int biased=e+126;
+    if(biased<=0){if(flags)*flags|=0x4008;return sign;}
+    if(biased>255){if(flags)*flags|=0x8010;return sign|0x7fffffffu;}
+    return sign|(U32(biased)<<23)|(U32(std::ldexp(f,24))&0x7fffffu);
+}
+bool arithmetic(U32 a,U32 b,U32 op,U32& result,U32* flags=nullptr){
+    const double x=ee_value(a),y=ee_value(b);double z=0;
+    if(flags)*flags&=~0x3c000u;
     switch(op){case 0:z=x+y;break;case 1:z=x-y;break;case 2:z=x*y;break;
-        case 3:if(y==0)return false;z=x/y;break;default:return false;}
-    if(!std::isfinite(z)||std::fabs(z)>std::numeric_limits<float>::max())return false;
-    float f=static_cast<float>(z);
-    if(std::fabs(double(f))>std::fabs(z))f=std::nextafter(f,0.0f);
-    if(std::fabs(z)<std::numeric_limits<float>::min()){result=std::signbit(z)?0x80000000u:0u;return true;}
-    if(!normal_or_zero(bits(f)))return false;
-    result=bits(f);return true;
+    case 3:if(y==0){if(flags)*flags|=x==0?0x20040:0x10020;result=((a^b)&0x80000000u)|0x7fffffffu;return true;}z=x/y;break;default:return false;}
+    result=ee_pack(z,flags);return true;
 }
 U64 satpair(U64 a,U64 b){
     U64 result=0;
@@ -146,19 +144,18 @@ StepResult step(EeCpu& c,EeMemory& m){
                     bool yes=fn==0x32?a==b:fn==0x34?key(a)<key(b):fn==0x36?key(a)<=key(b):false;
                     c.fcr31=(c.fcr31&~(1u<<23))|(yes?(1u<<23):0);
                 }else if(fn==0x24&&!rt){
-                    if(!normal_or_zero(x))return stop(Stop::unsupported);
-                    const double v=std::trunc(double(as_float(x)));
-                    if(v<-2147483648.0||v>=2147483648.0)return stop(Stop::unsupported);
-                    c.fpr[sa]=U32(static_cast<std::int64_t>(v));
+                    const double v=std::trunc(ee_value(x));
+                    c.fpr[sa]=v<-2147483648.0?0x80000000u:v>=2147483648.0?0x7fffffffu:U32(static_cast<std::int64_t>(v));
                 }else if(fn==4&&!rd){
-                    if(!normal_or_zero(y)||(y&0x80000000u&&y!=0x80000000u))return stop(Stop::unsupported);
-                    double z=std::sqrt(double(as_float(y&0x7fffffffu)));float f=static_cast<float>(z);
-                    if(double(f)>z)f=std::nextafter(f,0.0f);c.fpr[sa]=bits(f);
+                    const double v=ee_value(y);c.fcr31&=~0x3c000u;
+                    if(v<0)c.fcr31|=0x20040;
+                    c.fpr[sa]=ee_pack(std::sqrt(std::fabs(v)),&c.fcr31);
                 }else if(fn==0x28||fn==0x29){
-                    if(!normal_or_zero(x)||!normal_or_zero(y))return stop(Stop::unsupported);
-                    const auto a=as_float(x),b=as_float(y);c.fpr[sa]=a==b?(fn==0x28?x&y:x|y):(fn==0x28?(a>b?x:y):(a<b?x:y));
+                    U32 a=(x&0x7f800000u)?x:x&0x80000000u,b=(y&0x7f800000u)?y:y&0x80000000u;
+                    const double vx=ee_value(a),vy=ee_value(b);
+                    c.fpr[sa]=vx==vy?(fn==0x28?a&b:a|b):(fn==0x28?(vx>vy?a:b):(vx<vy?a:b));
                 }else if(fn<=3){
-                    if(!arithmetic(x,y,fn,result))return stop(Stop::unsupported);
+                    if(!arithmetic(x,y,fn,result,&c.fcr31))return stop(Stop::unsupported);
                     c.fpr[sa]=result;
                 }else if(fn>=0x1c&&fn<=0x1f){
                     U32 product=0;
@@ -358,7 +355,7 @@ StepResult step(EeCpu& c,EeMemory& m){
         }
         default:return stop(Stop::unsupported);
         }
-    }catch(const std::exception&){return stop(Stop::memory_fault);}
+    }catch(const std::exception& e){m.record_fault(e.what());return stop(Stop::memory_fault);}
     c.gpr[0]={};
     if(c.delay){c.pc=c.target;c.delay=false;}
     else if(annul)c.pc=p+8;

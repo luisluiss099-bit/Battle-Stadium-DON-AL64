@@ -30,6 +30,8 @@ int main(int argc,char**argv){
             if(s.stop!=al64::Stop::none){
                 std::cout<<"steps="<<n<<" stop="<<static_cast<int>(s.stop)<<" pc=0x"<<std::hex<<s.pc
                          <<" word=0x"<<s.word<<" delay="<<cpu.delay<<"\n";
+                if(s.stop==al64::Stop::memory_fault){std::cout<<"EE fault: "<<image.memory.last_fault()<<"\n";
+                    for(auto a:{0x10009000u,0x10009010u,0x10009020u,0x10009030u})std::cout<<std::hex<<a<<"="<<image.memory.read32(a)<<" ";std::cout<<"\n";}
                 if(s.stop==al64::Stop::syscall){
                     std::cout<<"syscall=0x"<<cpu.gpr[3].lo;
                     for(unsigned reg=4;reg<=8;++reg)std::cout<<" arg"<<reg-4<<"=0x"<<cpu.gpr[reg].lo;
@@ -40,6 +42,7 @@ int main(int argc,char**argv){
                     }
                 }
                 for(unsigned r=0;r<32;++r)std::cout<<"r"<<std::dec<<r<<"=0x"<<std::hex<<cpu.gpr[r].lo<<" "<<(r%4==3?"\n":"");
+                for(unsigned r=0;r<32;++r)std::cout<<"f"<<std::dec<<r<<"=0x"<<std::hex<<cpu.fpr[r]<<" "<<(r%4==3?"\n":"");
                 std::cout<<"hi=0x"<<cpu.hi<<" lo=0x"<<cpu.lo<<"\n";
                 if(kernel.iop){auto a=kernel.iop->audio_stats();std::cout<<std::dec<<"audio_frames="<<a[0]<<" nonzero="<<a[1]<<" peak="<<a[2]<<"\n";}
                 if(kernel.iop&&!kernel.iop->last_error().empty())std::cout<<kernel.iop->last_error()<<"\n";

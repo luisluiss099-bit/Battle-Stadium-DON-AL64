@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace al64 {
@@ -26,6 +27,7 @@ class EeMemory {
     EeSifRegisters sif_;
     EeGs gs_;
     EeIpu ipu_;
+    std::string last_fault_;
     static std::uint32_t physical(std::uint32_t addr){
         if((addr>=0x20000000u&&addr<0x22000000u)||(addr>=0x30100000u&&addr<0x32000000u))return addr&0x01ffffffu;
         if(addr>=0x80000000u&&addr<0xc0000000u)return addr&0x1fffffffu;
@@ -73,6 +75,8 @@ class EeMemory {
         graphics_=std::move(graphics);gs_=std::move(gs);dmac_.complete_vif1(control,tag,cursor,madr);
     }
 public:
+    void record_fault(const char* message){last_fault_=message;}
+    const std::string& last_fault()const{return last_fault_;}
     EeTimers& timers(){return timers_;}
     EeGraphicsControl& graphics(){return graphics_;}
     EeDmac& dmac(){return dmac_;}

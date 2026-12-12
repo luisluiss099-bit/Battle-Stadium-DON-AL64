@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include "ee_gs.hpp"
 namespace al64 {
 // VIF configuration command stream and idle GIF state. Vector microprogram
@@ -11,12 +12,18 @@ class EeGraphicsControl {
     struct Vif {
         std::uint32_t status=0,error=0,mark=0,cycle=0,mode=0,mask=0,code=0,itops=0,base=0,ofst=0,tops=0;
         bool mask_next=false,path3_mask=false;
+        std::array<std::uint32_t,4> row{},col{};
     };
     std::array<Vif,2> vif_{};
+    using Vec=std::array<std::uint32_t,4>;
+    std::array<std::array<Vec,1024>,2> vu_data_{};
+    std::array<std::array<std::uint32_t,4096>,2> vu_micro_{};
     std::uint32_t gif_mode_=0,gif_stop_=0,vu_fbrst_=0;
     static int channel(std::uint32_t a){return a>=0x10003c00u?1:0;}
     static unsigned offset(std::uint32_t a){return (a-0x10003800u)%0x400;}
 public:
+    std::uint32_t vu_data(unsigned ch,unsigned addr,unsigned lane)const{return vu_data_.at(ch).at(addr).at(lane);}
+    std::uint32_t vu_micro(unsigned ch,unsigned addr)const{return vu_micro_.at(ch).at(addr);}
     void vu_reset(std::uint32_t value){vu_fbrst_=value&0x0c0cu;}
     std::uint32_t vu_control()const{return vu_fbrst_;}
     static bool handles(std::uint32_t a){
@@ -38,6 +45,9 @@ public:
         if((address!=0x10004000u&&address!=0x10005000u)||(n&3))throw std::out_of_range("unsupported VIF stream width");
         unsigned ch=address==0x10005000u?1:0;
         auto v=vif_[ch]; // do not commit a partially supported quadword
+        auto data=vu_data_[ch];auto micro=vu_micro_[ch];
+        const unsigned cap=ch?1024:256;
+        auto word=[&](std::size_t j){return std::uint32_t(src[j])|(std::uint32_t(src[j+1])<<8)|(std::uint32_t(src[j+2])<<16)|(std::uint32_t(src[j+3])<<24);};
         if(v.status&0x3f00u)throw std::out_of_range("stalled VIF FIFO");
         for(std::size_t i=0;i<n;i+=4){
             const std::uint32_t w=std::uint32_t(src[i])|(std::uint32_t(src[i+1])<<8)|(std::uint32_t(src[i+2])<<16)|(std::uint32_t(src[i+3])<<24);
@@ -55,15 +65,38 @@ public:
             case 7:v.mark=imm;v.status|=64u;break;
             case 0x10:case 0x11:case 0x13:break; // idle only
             case 0x20:v.mask_next=true;break;
+            case 0x30:case 0x31:{
+                if(n-i-4<16)throw std::out_of_range("VIF row/col bounds");auto& r=(w>>24)==0x30?v.row:v.col;
+                for(unsigned k=0;k<4;++k)r[k]=word(i+4+k*4);i+=16;break;
+            }
+            case 0x4a:{ // MPG: upload real microinstruction pairs, not execute them.
+                unsigned num=(w>>16)&255;if(!num)num=256;
+                unsigned addr=imm*2;const unsigned words=ch?4096:1024;
+                if(addr>=words||num*2>words-addr||num*8>(n-i-4))throw std::out_of_range("VIF MPG bounds");
+                for(unsigned j=0;j<num*2;++j)micro[addr+j]=word(i+4+4*j);
+                i+=num*8;break;
+            }
+            case 0x6c:case 0x7c:{ // V4-32, skip cycles and write masks; filling unsupported.
+                unsigned num=(w>>16)&255;if(!num)num=256;
+                unsigned cl=v.cycle&255,wl=(v.cycle>>8)&255;if(!wl)wl=256;
+                if(!cl||wl>cl||v.mode||num*16>n-i-4)throw std::out_of_range("VIF V4-32 cycle/mode or bounds: "+std::to_string(v.cycle));
+                unsigned addr=(imm&1023)+((ch&&(imm&0x8000))?v.tops:0);
+                for(unsigned j=0;j<num;++j){
+                    const unsigned cycle=std::min(j%wl,3u);auto& dst=data[(addr+(j/wl)*cl+j%wl)&(cap-1)];
+                    for(unsigned k=0;k<4;++k){const unsigned select=(w&0x10000000u)?(v.mask>>(cycle*8+k*2))&3:0;
+                        if(select==0)dst[k]=word(i+4+j*16+k*4);else if(select==1)dst[k]=v.row[k];else if(select==2)dst[k]=v.col[cycle];}
+                }
+                i+=num*16;break;
+            }
             case 0x50:case 0x51:{
                 const std::size_t qwc=imm?imm:65536;
                 if(!ch||!gs||qwc>(n-i-4)/16||(gif_stop_&8))throw std::out_of_range("truncated/unsupported VIF DIRECT");
                 gs->gif_packet(src+i+4,qwc);i+=qwc*16;break;
             }
-            default:throw std::out_of_range("active VIF command unsupported");
+            default:throw std::out_of_range("active VIF command unsupported: "+std::to_string(w)+" at byte "+std::to_string(i));
             }
         }
-        vif_[ch]=v;
+        vif_[ch]=v;vu_data_[ch]=std::move(data);vu_micro_[ch]=std::move(micro);
     }
     void write(std::uint32_t a,std::uint32_t value){
         if(a==0x10003000u){if(value&1){gif_mode_=0;gif_stop_=0;}gif_stop_=value&8;return;}
