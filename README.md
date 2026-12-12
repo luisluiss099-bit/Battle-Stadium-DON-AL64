@@ -1,6 +1,6 @@
-# Battle Stadium D.O.N AL64 — v0.0.8
+# Battle Stadium D.O.N AL64 — v0.0.9
 
-Independent Android Legacy static recompilation prototype targeting Android ARM64. Not a playable port or APK. No code from another Battle Stadium D.O.N port is included. Users must provide their own original PS2 game files locally. Do not commit the disc image, original executable, assets, generated game code or compiled game code.
+Independent Android Legacy static recompilation prototype targeting Android ARM64. Not a playable port. Android diagnostic APK uses the native reference runtime (not full static recompilation). No code from another Battle Stadium D.O.N port is included. Users must provide their own original PS2 game files locally. Do not commit the disc image, original executable, assets, generated game code or compiled game code.
 
 Reference disc: SLPS-25675, SYSTEM.CNF version 1.02, NTSC.
 
@@ -15,7 +15,7 @@ The generator reads the ELF entry segment and translates a narrow straight-line 
 
 ## Native diagnostics
 
-See [CPU and kernel development notes](docs/cpu.md) for C++ runtime, synthetic tests, and the local ELF probe. Android CI builds a static library, not an APK. Kernel support is experimental.
+See [CPU and kernel development notes](docs/cpu.md) for C++ runtime, synthetic tests, and the local ELF probe. Android CI builds a static library and a separate diagnostic APK. Kernel support is experimental.
 
 ## Next
 
@@ -26,3 +26,7 @@ Technical reference: https://israpps.github.io/ps2tek/ (instruction descriptions
 Unofficial independent project, not affiliated with original rights holders. Distribution rights for generated outputs must be assessed separately. Project source license to be determined by the owner.
 
 Thanks to Muse for helping Luis connect GitHub.
+
+## Android diagnostic APK
+
+Open [Actions](https://github.com/luisluiss099-bit/Battle-Stadium-DON-AL64/actions), select the successful AL64 Android diagnostic APK run and download its artifact ZIP. Extract the APK. The app opens a user-selected local raw ISO9660 or ELF and executes a bounded native reference diagnostic, showing stop reason and syscall trace. No assets bundled, no network permission. Debug signing key generated per CI run; uninstall prior diagnostic builds if signatures differ. No device test yet, no GS rendering, audio, controller input, IOP execution or full static recompiler. The APK is explicitly not the playable game.
