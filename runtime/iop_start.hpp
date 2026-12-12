@@ -95,7 +95,9 @@ class IopMachine {
     bool mapped(U addr,U n)const{for(auto& [base,end]:images)if(addr>=base&&std::uint64_t(addr)+n<=end)return true;return false;}
 public:
     explicit IopMachine(U bottom=0x1c0000):sync(bottom,0x1f0000,0,0),stack_bottom(bottom){}
-    void tick_timers(U cycles){system_ticks+=cycles;for(unsigned i=0;i<6;++i){auto& t=hard_timers[i];if(!t.running)continue;const auto elapsed=std::uint64_t(t.phase)+cycles;t.phase=U(elapsed%t.prescale);const auto next=std::uint64_t(t.count)+elapsed/t.prescale;
+    bool delay_ready=false;
+    bool delayed_worker_ready()const{return delay_ready;}
+    void tick_timers(U cycles){system_ticks+=cycles;delay_ready|=sync.tick_delays(system_ticks);for(unsigned i=0;i<6;++i){auto& t=hard_timers[i];if(!t.running)continue;const auto elapsed=std::uint64_t(t.phase)+cycles;t.phase=U(elapsed%t.prescale);const auto next=std::uint64_t(t.count)+elapsed/t.prescale;
         if(t.handler&&t.compare&&next>=t.compare){t.pending=true;t.count=U(next%t.compare);}else t.count=U(next);if(i<3)t.count&=65535;}}
     bool device_irq_pending()const{if(!intr_enabled||irq_saved)return false;for(unsigned core=0;core<2;++core){U line=core?0x28:0x24;if(spu_dma_irq[core]&&irq[line].enabled&&irq[line].handler)return true;}return false;}
     void tick_audio(U cycles,const std::vector<B>& ram){
@@ -185,9 +187,10 @@ public:
         else{spu2.dma_write(core,ram.data()+madr,std::size_t(bytes));spu_dma[core][0]=madr+U(bytes);spu_dma[core][2]=v;finish_spu_dma(core);}return;
     }spu_dma[core][index]=v;return;}if(IopSpu2::handles(a)){spu2.write(a,v,n);return;}if(IopSio2::handles(a)){sio2.write(a,v,n);if(a==0x1f808268&&n==4){if(v&1){auto out=sio2.take_dma_output();if(sio_dma[1].armed){auto& d=sio_dma[1];if(out.size()!=d.block*d.count)throw std::out_of_range("SIO2 DMA output size");std::copy(out.begin(),out.end(),ram.begin()+d.address);}else if(!out.empty())throw std::out_of_range("SIO2 DMA output unarmed");for(auto& d:sio_dma)d.armed=false;}else if(v&0xc){for(auto& d:sio_dma)d.armed=false;}}return;}if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");for(unsigned i=0;i<n;++i)ram[a+i]=B(v>>(8*i));};
     for(;out.steps<limit;++out.steps){
-        tick_timers(1);try{tick_audio(1,ram);}catch(const std::exception& ex){out.stop=IopStartResult::Stop::bus;out.detail=ex.what();return snapshot();}
+        tick_timers(1);delay_ready=false;try{tick_audio(1,ram);}catch(const std::exception& ex){out.stop=IopStartResult::Stop::bus;out.detail=ex.what();return snapshot();}
         if(!irq_saved&&!sync.schedule(intr_enabled)){
             if(begin_spu_irq())continue;
+            if(sync.has_delay()&&(active_rpc||sync.threads[1].state!=IopSync::State::finished))continue;
             out.waiting=sync.waiting();
             out.stop=sync.threads[1].state==IopSync::State::finished?(out.waiting?IopStartResult::Stop::quiescent:IopStartResult::Stop::returned):IopStartResult::Stop::blocked;
             return snapshot();
@@ -361,6 +364,7 @@ public:
                         case 20:complete(sync.current);continue;
                         case 24:sync.sleep_thread();continue;
                         case 25:case 26:complete(sync.wake_thread(a));continue;
+                        case 33:check(intr_enabled&&!irq_saved);sync.delay_thread(system_ticks,a);continue;
                         case 34:check(a&&!(a&3)&&a<=ram.size()-8);write(a,U(system_ticks),4);write(a+4,U(system_ticks>>32),4);complete(0);continue;
                         case 39:{check(b&&!(b&3)&&b<=ram.size()-8);auto ticks=std::uint64_t(a)*36864/1000;write(b,U(ticks),4);write(b+4,U(ticks>>32),4);complete(c.r[2]);continue;}
                         case 40:{check(a&&!(a&3)&&a<=ram.size()-8&&(!b||(!(b&3)&&b<=ram.size()-4))&&(!d||(!(d&3)&&d<=ram.size()-4)));auto ticks=std::uint64_t(read(a,4))|(std::uint64_t(read(a+4,4))<<32);if(b)write(b,U(ticks/36864000),4);if(d)write(d,U((ticks%36864000)*1000/36864),4);complete(c.r[2]);continue;}

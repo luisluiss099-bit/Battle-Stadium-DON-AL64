@@ -145,6 +145,14 @@ int main(){
     check(tm.on_timer(ram,timer_error)&&ram[0x51180]==1&&!tm.timer_pending());tm.tick_timers(2000);check(!tm.timer_pending());tm.tick_timers(48);check(tm.timer_pending());
     check(tm.on_timer(ram,timer_error)&&ram[0x51180]==2);
     IopSync sw(0x1c0000,0x1f0000,0x20000,0);sw.cpu().r[31]=0x20010;check(sw.wake_thread(1)==0);sw.sleep_thread();check(sw.schedule()&&sw.cpu().pc==0x20010&&sw.threads[1].wakeup==0);sw.cpu().r[31]=0x20020;sw.sleep_thread();check(!sw.schedule()&&sw.thread_status(1)[9]==1);check(sw.wake_thread(1)==0&&sw.schedule()&&sw.cpu().pc==0x20020);
+    // DelayThread is a timed wait, not an immediate return or a host sleep.
+    IopSync ds(0x1c0000,0x1f0000,0x20000,0);ds.cpu().r[31]=0x20020;
+    ds.delay_thread(10,300);check(ds.has_delay()&&!ds.schedule()&&ds.thread_status(1)[9]==2);
+    check(!ds.tick_delays(11069)&&!ds.schedule());check(ds.tick_delays(11070)&&ds.schedule()&&!ds.has_delay()&&ds.cpu().pc==0x20020);
+    IopMachine dmdelay;IopImage didelay;didelay.base=didelay.entry=0x56000;didelay.name="delay";didelay.bytes.resize(256);
+    put(didelay.bytes,0,0x03e08021);put(didelay.bytes,4,0x2404012c);put(didelay.bytes,8,jal(didelay.base+0x70));put(didelay.bytes,12,0);put(didelay.bytes,16,0x02000008);put(didelay.bytes,20,0x24020000);
+    didelay.imports.emplace(didelay.base+0x70,IopImport{"thbase",0x101,33});
+    x=dmdelay.load(didelay,ram);check(x.stop==IopStartResult::Stop::returned&&x.steps>=11060&&x.result==0);
     // Enable DMA IRQ before registering the callback, then queue two transfers.
     // The second waits for the PCM consumer to release both physical buffers.
     IopMachine ad;IopImage ai;ai.base=ai.entry=0x52000;ai.name="adma";ai.bytes.resize(0x2000);
