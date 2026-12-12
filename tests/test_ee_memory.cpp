@@ -85,7 +85,7 @@ int main(){
     require(image.memory.read32(0x10003c40)==0x0202&&image.memory.read32(0x10009030)==0x80000010&&image.memory.read32(0x10009010)==0x80000010,"SPR VIF inline wrap");
     // RAM REF tag points to SPR; next END tag stays in RAM.
     write32(0x4100,0x30000001);write32(0x4104,0x80000000);write32(0x4110,0x70000000);write32(0x4114,0);
-    write32(0x70000000,0x01000505);write32(0x10009030,0x4100);write32(0x10009000,0x105);
+    write32(0x70000000,0x01000505);write32(0x10009030,0x4100);write32(0x10009000,(image.memory.read32(0x10009000)&0xffff0000u)|0x105);
     require(image.memory.read32(0x10003c40)==0x0505&&image.memory.read32(0x10009030)==0x4120,"SPR VIF REF payload");
     // Invalid stream rolls back VIF and DMAC state.
     write32(0x4000,0x70000001);write32(0x4010,0x01000101);write32(0x4014,0x14000000);write32(0x10009030,0x4000);

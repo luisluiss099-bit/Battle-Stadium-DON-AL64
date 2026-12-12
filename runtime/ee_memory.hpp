@@ -125,8 +125,8 @@ public:
                 for(std::uint32_t i=0;i<n;++i){auto& b=scratch_[(sadr+i)&0x3fff];if(addr==0x1000d000u)ram_[p+i]=b;else b=ram_[p+i];}
                 dmac_.complete_spr(addr==0x1000d000u?8:9,value,n);return;
             }
-            if(addr==0x10009000u&&(value&~0xc0u)==0x105){graphics_chain(value,false);return;}
-            if(addr==0x1000a000u&&(value&~0x81u)==0x104){graphics_chain(value,true);return;}
+            if(addr==0x10009000u&&(value&0xff3fu)==0x105){graphics_chain(value,false);return;}
+            if(addr==0x1000a000u&&(value&0xff7eu)==0x104){graphics_chain(value,true);return;}
             if(addr==0x1000a000u&&!(value&0x100))pending_gif_.reset();
             if(addr==0x1000a000u&&value==0x101){
                 auto p=physical(dmac_.read(0x1000a010)),qwc=dmac_.read(0x1000a020);

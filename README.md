@@ -210,3 +210,5 @@ The runtime now exposes an owned session with bounded execution slices, GS scano
 ### VIF1 scratchpad source chains
 
 Original-disc trace passes the CHCR byte read and write, then starts CHCR 0x145 with TADR 0x80000080 at iteration 3,962,952,208. VIF/GIF source-chain walking now distinguishes the SPR address bit, wraps within 16 KiB, supports inline TTE words and REF payloads, and preserves the SPR bit in completion registers. All 15 native CTest suites and five Python tests pass locally. Original-disc completion of this chain remains to be verified. The previous revision 44ee8e5 passed Android ARM64 compilation and native CI; no device gameplay has been verified.
+
+Original ISO completed the first SPR VIF chain and subsequently attempted CHCR 0x70000145 at iteration 3,962,952,397. Mode dispatch now ignores the retained high tag bits for VIF1 and GIF source chains, with a regression restarting a chain using its prior tag bits. The following original-disc chain remains to be validated; no gameplay claim. Local 15 CTest and five Python checks pass.
