@@ -53,14 +53,14 @@ class EeMemory {
             U addr=dmac_.read(base+0x10);if(addr&15)throw std::out_of_range("IPU output DMA alignment");
             bool spr=addr&0x80000000u;U off=spr?addr&0x3fffu:physical(addr);
             if(!spr)check(off,16);
-            ipu_.pop(spr?scratch_.data()+off:ram_.data()+off);
+            if(ipu_.pop(spr?scratch_.data()+off:ram_.data()+off))timers_.raise(1u<<8);
             dmac_.ipu_from_advance(spr?0x80000000u|((off+16)&0x3fffu):addr+16);
         }
         dmac_.ipu_from_complete();
     }
     void start_ipu_from(std::uint32_t control){
         if(control&0x4du)throw std::out_of_range("unsupported IPU output DMA mode");
-        dmac_.ipu_from_start(control);pump_ipu_from();
+        dmac_.ipu_from_start(control);pump_ipu_from();pump_ipu();
     }
     // IPU channel 4, streaming one quadword at a time with FIFO backpressure.
     void pump_ipu(){
@@ -81,7 +81,7 @@ class EeMemory {
             if(!ipu_.can_push())return;
             U addr=physical(dmac_.read(base+0x10));if(addr&15)throw std::out_of_range("IPU DMA alignment");check(addr,16);
             if(ipu_.push(ram_.data()+addr,16))timers_.raise(1u<<8);
-            dmac_.ipu_advance();
+            dmac_.ipu_advance();pump_ipu_from();
         }
         throw std::out_of_range("IPU DMA tag budget");
     }

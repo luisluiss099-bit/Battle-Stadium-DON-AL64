@@ -236,3 +236,7 @@ Original ISO advanced through channel 3 and the first BDEC command, stopping at 
 ### RAW16 clamp and packing path
 
 Original-disc probe with corrected long AC codes reached 3,987,456,095 iterations, PC 0x106bc4, unsupported PMINH (0x710341e8). Added signed packed word/halfword min/max and PPACB, with regression covering the actual clamp instruction encodings and aliased packing destination. All 15 CTest and five Python tests pass locally. Independent host decoding of the complete first intra picture of the actual opening stream reconstructed 1,120 macroblocks (430,080 samples) with 98.267% exact agreement and maximum absolute sample error 1 against FFmpeg; this is not yet full-game playback. Revision d86e870 passed ARM64 and native CI. No third-party implementation files or original game assets committed.
+
+### Initial IPU CSC color conversion
+
+Implemented multi-macroblock RAW8 to RGB32/RGB16 conversion with fixed-point color coefficients, alpha thresholds, optional ordered dithering and output DMA backpressure. Regression verifies two consecutive DMA macroblocks, black/white pixels, and RGB16 alpha. All 15 CTest and five Python checks passed locally. Actual movie CSC invocation and display have not yet been validated. The preceding original-disc run reached 3,987,456,307 iterations, PC 0x106c30, word 0x00ff00ff, after the RAW16 packing instructions succeeded. Prior e1bc891 passed native and Android ARM64 CI. No external source files or game assets included.

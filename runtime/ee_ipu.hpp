@@ -57,7 +57,8 @@ class EeIpu {
     static constexpr Vlc dc_y_[]={{4,3,0},{0,2,1},{1,2,2},{5,3,3},{6,3,4},{14,4,5},{30,5,6},{62,6,7},{126,7,8},{254,8,9},{510,9,10},{511,9,11}};
     static constexpr Vlc dc_c_[]={{0,2,0},{1,2,1},{2,2,2},{6,3,3},{14,4,4},{30,5,5},{62,6,6},{126,7,7},{254,8,8},{510,9,9},{1022,10,10},{1023,10,11}};
     static constexpr Vlc cbp_[]={{7,3,60},{13,4,4},{12,4,8},{11,4,16},{10,4,32},{19,5,12},{18,5,48},{17,5,20},{16,5,40},{15,5,28},{14,5,44},{13,5,52},{12,5,56},{11,5,1},{10,5,61},{9,5,2},{8,5,62},{15,6,24},{14,6,36},{13,6,3},{12,6,63},{23,7,5},{22,7,9},{21,7,17},{20,7,33},{19,7,6},{18,7,10},{17,7,18},{16,7,34},{31,8,7},{30,8,11},{29,8,19},{28,8,35},{27,8,13},{26,8,49},{25,8,21},{24,8,41},{23,8,14},{22,8,50},{21,8,22},{20,8,42},{19,8,15},{18,8,51},{17,8,23},{16,8,43},{15,8,25},{14,8,37},{13,8,26},{12,8,38},{11,8,29},{10,8,45},{9,8,53},{8,8,57},{7,8,30},{6,8,46},{5,8,54},{4,8,58},{7,9,31},{6,9,47},{5,9,55},{4,9,59},{3,9,27},{2,9,39},{1,9,0}};
-    std::array<B,768> raw_{};unsigned outpos_=768;
+    std::array<B,1024> raw_{};unsigned outpos_=0,outsize_=0;
+    std::array<B,384> csc_in_{};unsigned csc_pos_=0,csc_left_=0;
     std::array<int,64> coeff_{};std::array<int,3> dc_{{128,128,128}};
     unsigned block_=0,position_=0,pattern_=0;bool macro_started_=false,block_started_=false;
     template<class T,std::size_t N> const T* prefix(const T(&table)[N])const{
@@ -76,7 +77,7 @@ class EeIpu {
         bool intra=command_&0x08000000;unsigned precision=(ctrl_>>16)&3;
         if(ctrl_&0x800000)throw std::out_of_range("IPU MPEG1 BDEC unsupported");
         if(!macro_started_){unsigned skip=command_&63;if(available()<skip)return false;
-            if(outpos_!=raw_.size())throw std::out_of_range("IPU output not drained");
+            if(outpos_!=outsize_)throw std::out_of_range("IPU output not drained");
             consume(skip);raw_.fill(0);block_=position_=0;block_started_=false;coeff_.fill(0);
             if(command_&0x04000000)dc_.fill(128<<precision);
             pattern_=intra?63:64;macro_started_=true;
@@ -108,11 +109,32 @@ class EeIpu {
         }
         if(available()<8)return false;
         if(peek(8)==0){unsigned align=(8-bp_%8)%8;if(available()<align+24)return false;consume(align);ctrl_|=peek(24)==1?0x8000:0x4000;}
-        outpos_=0;macro_started_=false;busy_=false;have_result_=false;return true;
+        outpos_=0;outsize_=768;macro_started_=false;busy_=false;have_result_=false;return true;
+    }
+    static int floor_div(int v,int d){return v>=0?v/d:-((-v+d-1)/d);}
+    bool color_convert(){
+        if(outpos_!=outsize_)return false;
+        if(!csc_left_){busy_=false;return true;}
+        while(csc_pos_<csc_in_.size()&&available()>=8){csc_in_[csc_pos_++]=B(peek(8));consume(8);}
+        if(csc_pos_!=csc_in_.size())return false;
+        const bool rgb16=command_&0x08000000,dither=command_&0x04000000;
+        static constexpr int d[4][4]={{-8,0,-6,2},{4,-4,6,-2},{-5,3,-7,1},{7,-1,5,-3}};
+        unsigned th0=threshold_&511,th1=(threshold_>>16)&511;
+        for(unsigned y=0;y<16;++y)for(unsigned x=0;x<16;++x){unsigned i=y*16+x,k=(y/2)*8+x/2;
+            int yy=floor_div(149*(int(csc_in_[i])-16),64),cb=int(csc_in_[256+k])-128,cr=int(csc_in_[320+k])-128;
+            auto clip=[](int half){return std::clamp(floor_div(half+1,2),0,255);};
+            int r=clip(yy+floor_div(204*cr,64)),g=clip(yy-floor_div(50*cb,64)-floor_div(104*cr,64)),b=clip(yy+floor_div(258*cb,64));
+            unsigned a=128,peak=std::max({r,g,b});if(peak<th0){r=g=b=0;a=0;}else if(peak<th1)a=64;
+            if(rgb16){int bias=dither?d[y%4][x%4]:0;auto q=[&](int c){return std::clamp(2*c+bias,0,510)/16;};U v=U(q(r))|(U(q(g))<<5)|(U(q(b))<<10)|(a==64?0x8000u:0);raw_[2*i]=B(v);raw_[2*i+1]=B(v>>8);}
+            else{raw_[4*i]=B(r);raw_[4*i+1]=B(g);raw_[4*i+2]=B(b);raw_[4*i+3]=B(a);}
+        }
+        csc_pos_=0;--csc_left_;outpos_=0;outsize_=rgb16?512:1024;
+        if(!csc_left_){busy_=false;return true;}return false;
     }
     bool finish(){
         if(!busy_)return false;
         unsigned op=command_>>28,skip=command_&63;
+        if(op==7)return color_convert();
         if(op==2)return block_decode();
         if(op==3)return decode_vlc(skip);
         if(op==4){if(available()<skip+32)return false;consume(skip);result_=peek(32);have_result_=true;busy_=false;return true;}
@@ -122,10 +144,10 @@ class EeIpu {
     }
 public:
     static bool handles(U a){return a==0x10002000||a==0x10002004||a==0x10002010||a==0x10002020||a==0x10002030||a==0x10002034;}
-    bool can_pop()const{return outpos_<raw_.size();}
-    void pop(B* dst){if(!can_pop())throw std::out_of_range("IPU output FIFO empty");std::copy_n(raw_.begin()+outpos_,16,dst);outpos_+=16;}
+    bool can_pop()const{return outpos_<outsize_;}
+    bool pop(B* dst){if(!can_pop())throw std::out_of_range("IPU output FIFO empty");std::copy_n(raw_.begin()+outpos_,16,dst);outpos_+=16;return outpos_==outsize_&&busy_&&(command_>>28)==7?finish():false;}
     bool can_push()const{return size_+16<=fifo_.size();}
-    U read(U a)const{switch(a){case 0x10002000:return have_result_?result_:available()>=32?peek(32):0;case 0x10002030:return available()>=32?peek(32):0;case 0x10002004:return busy_?0x80000000:0;case 0x10002034:return available()<32?0x80000000:0;case 0x10002010:return ctrl_|(size_/16)|(std::min(8u,unsigned(raw_.size()-outpos_)/16)<<4)|(busy_?0x80000000:0);case 0x10002020:return bp_|((size_/16)<<8);default:throw std::out_of_range("IPU read");}}
+    U read(U a)const{switch(a){case 0x10002000:return have_result_?result_:available()>=32?peek(32):0;case 0x10002030:return available()>=32?peek(32):0;case 0x10002004:return busy_?0x80000000:0;case 0x10002034:return available()<32?0x80000000:0;case 0x10002010:return ctrl_|(size_/16)|(std::min(8u,(outsize_-outpos_)/16)<<4)|(busy_?0x80000000:0);case 0x10002020:return bp_|((size_/16)<<8);default:throw std::out_of_range("IPU read");}}
     bool push(const B* src,unsigned n){if(n!=16||!can_push())throw std::out_of_range("IPU FIFO capacity");std::copy_n(src,n,fifo_.begin()+size_);size_+=n;return finish();}
     bool write(U a,U v){
         if(a==0x10002010){if(v&0x40000000){bool interrupted=busy_;*this={};return interrupted;}ctrl_=(ctrl_&0xc000)|(v&0x07f30000);return false;}
@@ -133,6 +155,7 @@ public:
             ctrl_&=~0xc000u;
             if((v>>28)==0&&!(v&0x0fffff80)){size_=0;bp_=v&127;have_result_=false;return true;}
             if((v>>28)==9&&!(v&0x0e00fe00)){threshold_=v&0x01ff01ff;return true;}
+            if((v&~0x0c0007ffu)==0x70000000u){if(outpos_!=outsize_||bp_%8)throw std::out_of_range("IPU CSC state");command_=v;csc_pos_=0;csc_left_=v&2047;busy_=true;return finish();}
             if((v&~0x0e1f003fu)==0x20000000u||(v&~0x0c00003fu)==0x30000000u||(v&~63u)==0x40000000u||(v&~63u)==0x50000000u||(v&~63u)==0x58000000u||v==0x60000000u){command_=v;busy_=true;return finish();}
         }
         throw std::out_of_range("active IPU command unsupported: "+std::to_string(v));

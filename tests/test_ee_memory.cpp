@@ -137,6 +137,15 @@ int main(){
     std::uint8_t weights[16];std::fill_n(weights,16,16);long_ac.write(0x10002000,0x50000000);for(unsigned i=0;i<4;++i)long_ac.push(weights,16);
     long_ac.write(0x10002010,0x00200000);long_ac.write(0x10002000,0x2c100000);require(long_ac.push(long_mb,16)&&long_ac.can_pop(),"BDEC long AC VLC");
     long_ac.pop(qword);require(qword[0]!=qword[14],"BDEC AC produces spatial variation");
+    // Two RAW8 macroblocks convert through backpressured DMA into RGBA32.
+    std::uint8_t gray[384];std::fill_n(gray,256,16);std::fill_n(gray+256,128,128);image.memory.write(0x9000,gray,384);
+    std::fill_n(gray,256,235);image.memory.write(0x9180,gray,384);
+    write32(0x10002000,0);write32(0x1000b410,0x9000);write32(0x1000b420,48);write32(0x1000b400,0x101);
+    write32(0x1000b010,0xa000);write32(0x1000b020,128);write32(0x1000b000,0x100);write32(0x10002000,0x70000002);
+    require(image.memory.read32(0xa000)==0x80000000&&image.memory.read32(0xa3fc)==0x80000000&&image.memory.read32(0xa400)==0x80ffffff&&image.memory.read32(0xa7fc)==0x80ffffff,"IPU CSC two macroblocks");
+    require(image.memory.read32(0x1000b420)==0&&image.memory.read32(0x1000b020)==0&&!(image.memory.read32(0x10002010)&0x80000000),"IPU CSC both DMA complete");
+    EeIpu rgb16;rgb16.write(0x10002000,0x90010000);rgb16.write(0x10002000,0x78000001);std::fill_n(gray,256,16);
+    for(unsigned j=0;j<24;++j)rgb16.push(gray+16*j,16);require(rgb16.can_pop(),"CSC RGB16 output");rgb16.pop(qword);require(qword[0]==0&&qword[1]==128,"CSC RGB16 threshold alpha");
     // A resumed REF tag drains a real RAM payload only while FIFO has room.
     for(unsigned j=0;j<10;++j)image.memory.write(0x6000+j*16,bv,16);
     write32(0x6100,0x70000000);write32(0x6104,0);
