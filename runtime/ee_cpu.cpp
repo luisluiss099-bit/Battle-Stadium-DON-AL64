@@ -276,6 +276,13 @@ StepResult step(EeCpu& c,EeMemory& m){
                 const U64 mask=(1ULL<<width)-1,sign=1ULL<<(width-1);
                 auto packed=[&](U64 x,U64 y){U64 z=0;for(unsigned i=0;i<64;i+=width){U64 a=(x>>i)&mask,b=(y>>i)&mask;U64 v=kind==0?a+b:kind==1?a-b:((a^sign)>(b^sign)?mask:0);z|=(v&mask)<<i;}return z;};
                 auto lo=packed(a,b),hi=packed(c.gpr[rs].hi,c.gpr[rt].hi);if(rd)c.gpr[rd]={lo,hi};
+            }else if((fn==0x28&&(sa==3||sa==7))||(fn==8&&(sa==3||sa==7))){
+                const unsigned width=sa==3?32:16;const U64 mask=(1ULL<<width)-1,sign=1ULL<<(width-1);
+                auto select=[&](U64 x,U64 y){U64 z=0;for(unsigned i=0;i<64;i+=width){U64 u=(x>>i)&mask,v=(y>>i)&mask;bool less=(u^sign)<(v^sign);z|=(fn==0x28?(less?u:v):(less?v:u))<<i;}return z;};
+                const auto lo=select(a,b),hi=select(c.gpr[rs].hi,c.gpr[rt].hi);if(rd)c.gpr[rd]={lo,hi};
+            }else if(fn==8&&sa==27){
+                auto pack=[](U64 lo,U64 hi){U64 z=0;for(unsigned i=0;i<4;++i){z|=((lo>>(16*i))&255)<<(8*i);z|=((hi>>(16*i))&255)<<(32+8*i);}return z;};
+                const auto lo=pack(b,c.gpr[rt].hi),hi=pack(a,c.gpr[rs].hi);if(rd)c.gpr[rd]={lo,hi};
             }else if(fn==9&&(sa==0x12||sa==0x13)){
                 const auto h=sa==0x12?c.gpr[rs].hi&c.gpr[rt].hi:c.gpr[rs].hi^c.gpr[rt].hi;
                 const auto l=sa==0x12?a&b:a^b;if(rd)c.gpr[rd]={l,h};

@@ -232,3 +232,7 @@ The original ISO passed VDEC and reached channel 3 CHCR 0x100, EE PC 0x107b2c, i
 ### MPEG long AC prefix correction
 
 Original ISO advanced through channel 3 and the first BDEC command, stopping at the second BDEC at iteration 3,987,455,878. The 14-bit run-zero AC codes had an incorrect leading binary value; corrected the 16 entries and added prefix-freedom and spatially varying long-coefficient regression tests. A local independent decode of all 40 macroblocks of the first slice of the actual opening stream matched 98.626% of 15,360 samples exactly against FFmpeg, with maximum absolute difference 1. Original video and reference decoder were used locally only, not committed. Full-game integration and output remain to be validated.
+
+### RAW16 clamp and packing path
+
+Original-disc probe with corrected long AC codes reached 3,987,456,095 iterations, PC 0x106bc4, unsupported PMINH (0x710341e8). Added signed packed word/halfword min/max and PPACB, with regression covering the actual clamp instruction encodings and aliased packing destination. All 15 CTest and five Python tests pass locally. Independent host decoding of the complete first intra picture of the actual opening stream reconstructed 1,120 macroblocks (430,080 samples) with 98.267% exact agreement and maximum absolute sample error 1 against FFmpeg; this is not yet full-game playback. Revision d86e870 passed ARM64 and native CI. No third-party implementation files or original game assets committed.

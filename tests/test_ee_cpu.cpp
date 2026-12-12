@@ -32,6 +32,14 @@ int main(){
     c.gpr[6]={0x0000000200000001ULL,0x8000000000000003ULL};
     word(m,0x1024,(28u<<26)|(5u<<21)|(6u<<16)|(5u<<11)|(16u<<6)|0x28);
     check(step(c,m).stop==Stop::none&&c.gpr[5].lo==0x00000003ffffffffULL&&c.gpr[5].hi==0xffffffff00000005ULL);
+    // Signed halfword min/max, then PPACB, matching the MPEG RAW16 clamp path.
+    c.gpr[8]={0x0100ffff00ff0080ULL,0x7fff800001010000ULL};c.gpr[3]={0x00ff00ff00ff00ffULL,0x00ff00ff00ff00ffULL};
+    word(m,0x2300,0x710341e8);word(m,0x2304,0x710041c8);c.pc=0x2300;
+    check(step(c,m).stop==Stop::none&&c.gpr[8].lo==0x00ffffff00ff0080ULL&&c.gpr[8].hi==0x00ff800000ff0000ULL);
+    check(step(c,m).stop==Stop::none&&c.gpr[8].lo==0x00ff000000ff0080ULL&&c.gpr[8].hi==0x00ff000000ff0000ULL);
+    c.gpr[9]={0x0004000300020001ULL,0x0008000700060005ULL};word(m,0x2308,(28u<<26)|(9u<<21)|(8u<<16)|(9u<<11)|(27u<<6)|8u);
+    check(step(c,m).stop==Stop::none&&c.gpr[9].lo==0xff00ff00ff00ff80ULL&&c.gpr[9].hi==0x0807060504030201ULL);
+    c.pc=0x1028;
     word(m,0x1028,(3u<<26)|(0x1100u>>2));word(m,0x102c,0);
     check(step(c,m).stop==Stop::none&&c.gpr[31].lo==0x1030&&c.delay);
     check(step(c,m).stop==Stop::none&&c.pc==0x1100);
