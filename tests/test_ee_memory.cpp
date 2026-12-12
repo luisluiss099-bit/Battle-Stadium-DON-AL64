@@ -98,6 +98,20 @@ int main(){
     require(ipu.quant(0,31)==15&&ipu.read(0x10002010)==0,"IPU quant table");
     require(!ipu.push(iq,16)&&!ipu.push(iq,16)&&ipu.write(0x10002000,0x60000000)&&ipu.vq(17)==1,"IPU VQ table");
     rejected([&]{ipu.write(0x10002000,0x20000000);});
+    // FDEC peeks without consuming the returned bits, including cross-qword reads.
+    EeIpu bits;std::uint8_t bv[16];for(unsigned j=0;j<16;++j)bv[j]=std::uint8_t(j+1);
+    require(!bits.write(0x10002000,0x40000004)&&!bits.read(0x10002000),"FDEC waits");
+    require(bits.push(bv,16)&&bits.read(0x10002000)==0x10203040&&bits.read(0x10002020)==0x104,"FDEC bit offset");
+    require(bits.write(0x10002000,0x40000000)&&bits.read(0x10002000)==0x10203040,"FDEC non-consuming peek");
+    // A resumed REF tag drains a real RAM payload only while FIFO has room.
+    for(unsigned j=0;j<10;++j)image.memory.write(0x6000+j*16,bv,16);
+    write32(0x6100,0x70000000);write32(0x6104,0);
+    write32(0x10002000,0);write32(0x1000b410,0x6000);write32(0x1000b420,10);write32(0x1000b430,0x6100);
+    write32(0x1000f590,0x10000);write32(0x1000b400,0x30000105);
+    require(image.memory.read32(0x1000b420)==10,"IPU DMA suspended");write32(0x1000f590,0);
+    require(image.memory.read32(0x1000b420)==2&&(image.memory.read32(0x1000b400)&0x100)&&image.memory.read32(0x10002030)==0x01020304,"IPU DMA FIFO backpressure");
+    for(unsigned j=0;j<5;++j)write32(0x10002000,0x4000003f);
+    require(image.memory.read32(0x1000b420)==0&&!(image.memory.read32(0x1000b400)&0x100)&&(image.memory.read32(0x1000e010)&16)&&image.memory.read32(0x1000b430)==0x6110,"IPU DMA completion after consumption");
     write32(0x1000f000,1u<<8);write32(0x10002000,0);require(image.memory.read32(0x1000f000)&(1u<<8),"IPU command IRQ");
     // Normal SPR transfers copy actual bytes, wrap SADR, and set completion bits.
     write32(0x70003ff0,0xdeadbeef);write32(0x70000000,0x01234567);

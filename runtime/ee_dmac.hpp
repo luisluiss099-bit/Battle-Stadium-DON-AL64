@@ -36,6 +36,10 @@ public:
         }
         throw std::out_of_range("unmapped/read-only DMAC register");
     }
+    void ipu_start(U control){channels_[4][0]=control;}
+    void ipu_tag(U tag,U addr,U next){auto& c=channels_[4];c[0]=(c[0]&0xffffu)|(tag&0xffff0000u);c[1]=addr;c[2]=tag&65535;c[3]=next;}
+    void ipu_advance(){auto& c=channels_[4];c[1]+=16;--c[2];}
+    void ipu_complete(){channels_[4][0]&=~0x100u;global_[1]|=1u<<4;}
     void start_gif_chain(U control){channels_[2][0]=control;}
     void complete_source_chain(unsigned ch,U control,U tag,U next,U madr){
         auto& c=channels_.at(ch);c[0]=(control&0x0000ffffu&~0x100u)|(tag&0xffff0000u);

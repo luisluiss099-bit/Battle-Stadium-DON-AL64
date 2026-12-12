@@ -43,6 +43,35 @@ class EeMemory {
         if (addr > ram_.size() || len > ram_.size() - addr)
             throw std::out_of_range("EE address outside physical RAM");
     }
+    // IPU channel 4, streaming one quadword at a time with FIFO backpressure.
+    void pump_ipu(){
+        using U=std::uint32_t;constexpr U base=0x1000b400u;
+        if(dmac_.read(0x1000f520)&0x10000u)return;
+        for(unsigned tags=0;tags<16384;){
+            U control=dmac_.read(base),qwc=dmac_.read(base+0x20),mode=(control>>2)&3,id=(control>>28)&7;
+            if(!(control&0x100))return;
+            if(!qwc){
+                if(!mode||ipu_chain_end_){dmac_.ipu_complete();return;}
+                U t=physical(dmac_.read(base+0x30));if(t&15)throw std::out_of_range("IPU tag alignment");check(t,16);
+                U tag=read32(t),raw=read32(t+4),n=(tag&65535)*16;id=(tag>>28)&7;
+                if(raw&0x80000000u)throw std::out_of_range("IPU SPR tag unsupported");
+                U addr=0,next=t+16;ipu_chain_end_=(id==0||id==7||((control&0x80)&&(tag>>31)));
+                switch(id){case 0:case 3:addr=physical(raw);break;case 1:case 7:addr=next;next+=n;break;case 2:addr=next;next=physical(raw);break;default:throw std::out_of_range("unsupported IPU DMA tag");}
+                if(addr&15)throw std::out_of_range("IPU payload alignment");check(addr,n);dmac_.ipu_tag(tag,addr,next);++tags;continue;
+            }
+            if(!ipu_.can_push())return;
+            U addr=physical(dmac_.read(base+0x10));if(addr&15)throw std::out_of_range("IPU DMA alignment");check(addr,16);
+            if(ipu_.push(ram_.data()+addr,16))timers_.raise(1u<<8);
+            dmac_.ipu_advance();
+        }
+        throw std::out_of_range("IPU DMA tag budget");
+    }
+    bool ipu_chain_end_=false;
+    void start_ipu(std::uint32_t control){
+        auto mode=(control>>2)&3;if((control&1)==0||mode>1||(control&0x40))throw std::out_of_range("unsupported IPU DMA mode");
+        auto id=(control>>28)&7;ipu_chain_end_=mode&&dmac_.read(0x1000b420u)&&(id==0||id==7||((control&0x80)&&(control>>31)));
+        dmac_.ipu_start(control);pump_ipu();
+    }
     // Walk VIF1 or GIF source-chain tags without mutating hardware state until the
     // whole stream has been consumed. Supports RAM and wrapping SPR addresses; no REF stall.
     void graphics_chain(std::uint32_t control,bool gif){
@@ -115,9 +144,11 @@ public:
         }
         if(addr==0x10004000u||addr==0x10005000u){graphics_.fifo(addr,src,len);return;}
         if(addr==0x10007010){if(ipu_.push(src,len))timers_.raise(1u<<8);return;}
-        if(EeIpu::handles(addr)&&len==4){auto v=std::uint32_t(src[0])|(std::uint32_t(src[1])<<8)|(std::uint32_t(src[2])<<16)|(std::uint32_t(src[3])<<24);if(ipu_.write(addr,v))timers_.raise(1u<<8);return;}
+        if(EeIpu::handles(addr)&&len==4){auto v=std::uint32_t(src[0])|(std::uint32_t(src[1])<<8)|(std::uint32_t(src[2])<<16)|(std::uint32_t(src[3])<<24);if(ipu_.write(addr,v))timers_.raise(1u<<8);pump_ipu();return;}
         if((EeTimers::handles(addr)||EeGraphicsControl::handles(addr)||EeDmac::handles(addr)||EeSifRegisters::handles(addr))&&len==4){
             const auto value=std::uint32_t(src[0])|(std::uint32_t(src[1])<<8)|(std::uint32_t(src[2])<<16)|(std::uint32_t(src[3])<<24);
+            if(addr==0x1000b400u&&(value&0x100)){start_ipu(value);return;}
+            if(addr==0x1000f590u){dmac_.write(addr,value);pump_ipu();return;}
             if((addr==0x1000d000u||addr==0x1000d400u)&&(value&0x100)){
                 if(value!=0x100u&&value!=0x101u)throw std::out_of_range("unsupported SPR DMA mode");
                 const auto madr=dmac_.read(addr+0x10),sadr=dmac_.read(addr+0x80)&0x3fffu,n=dmac_.read(addr+0x20)*16;

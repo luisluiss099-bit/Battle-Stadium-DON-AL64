@@ -216,3 +216,7 @@ Original ISO completed the first SPR VIF chain and subsequently attempted CHCR 0
 ### EE idle SleepThread
 
 The original disc passes the repeated SPR DMA chain and stops at EE SleepThread (0x32), thread 7, at 3,963,322,640 runtime iterations, with no runnable peer. Permit the final thread to sleep in the IOP-backed scheduler, preserving its context while timers and interrupts advance. A regression executes a guest IRQ callback calling iWakeupThread and verifies correct resume. All 15 native CTest and five Python checks passed locally. Revision 05e05a5 passed Android ARM64 and native CI. Original-disc continuation after SleepThread and device gameplay remain unverified.
+
+### IPU input DMA and bit reservoir
+
+Implemented channel 4 normal/source-chain/resumed REF transfers, bounded input FIFO backpressure, D_ENABLER pause and resume, bit-offset FDEC lookahead, and bit-aligned SETIQ/SETVQ. Synthetic regression verifies an actual pending two-quadword remainder, resumption after bit consumption, and completion IRQ. All 15 CTest suites and five Python tests passed locally. The previous original-disc checkpoint was CHCR 0x30000105 at EE PC 0x35c4bc, iteration 3,987,443,989. Original-disc continuation after this change is not yet verified; macroblock decoding and output DMA remain unimplemented. Hardware reference: https://psi-rockin.github.io/ps2tek/ .
