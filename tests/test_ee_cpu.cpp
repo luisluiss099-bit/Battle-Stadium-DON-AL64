@@ -148,5 +148,11 @@ int main(){
     c.pc=0x21c0;c.delay=false;c.fpr[2]=0x40800000;word(m,0x21c0,cop(2,0,3,4));
     check(step(c,m).stop==Stop::none&&c.fpr[3]==0x40000000);
     c.fpr[2]=0xbf800000;word(m,0x21c4,cop(2,0,3,4));check(step(c,m).stop==Stop::unsupported&&c.fpr[3]==0x40000000);
+    c.pc=0x2200;c.fpr[1]=0xbf800000;c.fpr[2]=0x40000000;
+    word(m,0x2200,cop(2,1,3,0x28));word(m,0x2204,cop(2,1,4,0x29));
+    check(step(c,m).stop==Stop::none&&c.fpr[3]==0x40000000);
+    check(step(c,m).stop==Stop::none&&c.fpr[4]==0xbf800000);
+    c.fpr[2]=0x9a400000;word(m,0x2208,cop(2,2,3,2));
+    check(step(c,m).stop==Stop::none&&c.fpr[3]==0);
     std::cout<<"EE CPU checks passed\n";
 }

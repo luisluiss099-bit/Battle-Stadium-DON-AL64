@@ -138,3 +138,7 @@ The original sound driver enabled DMA interrupts before registering its handler.
 ### IPU initialization checkpoint
 
 Original-disc tracing confirms sound driver completion status now returns 1 and subsequent bank DMA requests advance through different addresses. Execution reached SQRT.S at 248,441,054 runtime iterations. Implemented the bounded nonnegative finite EE SQRT.S subset (operand FT, approximate truncation), with positive and rejected-negative tests. Next original-disc stop: 248,494,297 iterations at EE PC 0x10bc58, writing 0x40000000 to IPU_CTRL (0x10002010). Mixed 40,293 silent frames; no gameplay or audible output verified. 14 CTest suites passed. Reference: https://psi-rockin.github.io/ps2tek/ .
+
+### IPU tables and EE floating-point checkpoint
+
+Implemented idle IPU reset, FIFO, BCLR, SETIQ and SETVQ with real table consumption and completion IRQ, plus SETTH register state. Active MPEG decoding remains unsupported. Added finite MAX.S/MIN.S and flush-to-zero on arithmetic underflow (FPU flags and extended values remain incomplete). Original-disc probe passed IPU initialization, then reached 301,883,416 runtime iterations at EE PC 0x2bbd6c, instruction 0xd8a10000 (LQC2). 49,449 mixed frames remained silent. 14 local CTest and five Python suites passed before the final underflow fix; CPU regression also passed afterwards. No gameplay or Android display verified. Reference: https://psi-rockin.github.io/ps2tek/ .

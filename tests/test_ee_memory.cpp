@@ -79,5 +79,14 @@ int main(){
     // Invalid stream rolls back VIF and DMAC state.
     write32(0x4000,0x70000001);write32(0x4010,0x01000101);write32(0x4014,0x14000000);write32(0x10009030,0x4000);
     rejected([&]{write32(0x10009000,0x105);});require(image.memory.read32(0x10003c40)==0x0404&&image.memory.read32(0x10009030)==0x4000,"VIF1 chain rollback");
+    // IPU initialization: table data is consumed, with completion only when full.
+    EeIpu ipu;std::uint8_t iq[16];for(unsigned j=0;j<16;++j)iq[j]=j;
+    require(!ipu.write(0x10002010,0x40000000)&&ipu.read(0x10002010)==0,"IPU reset");
+    require(!ipu.write(0x10002000,0x50000000)&&(ipu.read(0x10002010)>>31),"IPU waits for table");
+    for(unsigned j=0;j<4;++j)require(ipu.push(iq,16)==(j==3),"IPU table completion");
+    require(ipu.quant(0,31)==15&&ipu.read(0x10002010)==0,"IPU quant table");
+    require(!ipu.push(iq,16)&&!ipu.push(iq,16)&&ipu.write(0x10002000,0x60000000)&&ipu.vq(17)==1,"IPU VQ table");
+    rejected([&]{ipu.write(0x10002000,0x20000000);});
+    write32(0x1000f000,1u<<8);write32(0x10002000,0);require(image.memory.read32(0x1000f000)&(1u<<8),"IPU command IRQ");
     std::cout<<"EE memory and ELF loader checks passed\n";
 }

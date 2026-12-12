@@ -26,6 +26,7 @@ bool arithmetic(U32 a,U32 b,U32 op,U32& result){
     if(!std::isfinite(z)||std::fabs(z)>std::numeric_limits<float>::max())return false;
     float f=static_cast<float>(z);
     if(std::fabs(double(f))>std::fabs(z))f=std::nextafter(f,0.0f);
+    if(std::fabs(z)<std::numeric_limits<float>::min()){result=std::signbit(z)?0x80000000u:0u;return true;}
     if(!normal_or_zero(bits(f)))return false;
     result=bits(f);return true;
 }
@@ -153,6 +154,9 @@ StepResult step(EeCpu& c,EeMemory& m){
                     if(!normal_or_zero(y)||(y&0x80000000u&&y!=0x80000000u))return stop(Stop::unsupported);
                     double z=std::sqrt(double(as_float(y&0x7fffffffu)));float f=static_cast<float>(z);
                     if(double(f)>z)f=std::nextafter(f,0.0f);c.fpr[sa]=bits(f);
+                }else if(fn==0x28||fn==0x29){
+                    if(!normal_or_zero(x)||!normal_or_zero(y))return stop(Stop::unsupported);
+                    const auto a=as_float(x),b=as_float(y);c.fpr[sa]=a==b?(fn==0x28?x&y:x|y):(fn==0x28?(a>b?x:y):(a<b?x:y));
                 }else if(fn<=3){
                     if(!arithmetic(x,y,fn,result))return stop(Stop::unsupported);
                     c.fpr[sa]=result;
