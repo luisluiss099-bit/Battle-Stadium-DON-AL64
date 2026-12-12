@@ -127,5 +127,8 @@ int main(){
     check(step(c,m).stop==Stop::none&&c.gpr[3].lo==0xff7ffe0001020304ULL&&c.gpr[3].hi==0x1021324354657687ULL);
     word(m,0x2104,(28u<<26)|(1u<<21)|(2u<<16)|(4u<<11)|(18u<<6)|9u);
     check(step(c,m).stop==Stop::none&&c.gpr[4].lo==0x0000010100010001ULL&&c.gpr[4].hi==0x0100010001000100ULL);
+    c.pc=0x2120;c.delay=false;c.gpr[1]={0x00000000ffffffffULL,0x80000000ffffffffULL};c.gpr[2]={0x0000000100000001ULL,0x0000000100000001ULL};
+    word(m,0x2120,(28u<<26)|(1u<<21)|(2u<<16)|(3u<<11)|(1u<<6)|8u);
+    check(step(c,m).stop==Stop::none&&c.gpr[3].lo==0xfffffffffffffffeULL&&c.gpr[3].hi==0x7ffffffffffffffeULL);
     std::cout<<"EE CPU checks passed\n";
 }

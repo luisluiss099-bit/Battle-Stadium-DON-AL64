@@ -14,11 +14,20 @@ void IopServices::start(EeMemory& ee){
     // Do not assert BOOTEND or claim any original module has executed.
     ee.sif().iop_publish(mailbox,0x20000);
 }
-U IopServices::allocate(U size){
-    if(!size||size>heap_end-heap_start)return 0;
+U IopServices::allocate(U size,U mode,U requested){
+    if(!size||size>heap_end-heap_start||mode>2)return 0;
     size=(size+15)&~15u;U addr=heap_start;
-    for(const auto& [base,len]:allocations_){if(Q(addr)+size<=base)break;addr=base+len;}
-    if(!range(addr,size,heap_end))return 0;
+    if(mode==0){
+        for(const auto& [base,len]:allocations_){if(Q(addr)+size<=base)break;addr=base+len;}
+    }else if(mode==1){
+        U top=heap_end;
+        for(auto it=allocations_.rbegin();it!=allocations_.rend();++it){
+            if(top>=it->first+it->second+size)break;top=it->first;
+        }
+        if(top<heap_start+size)return 0;addr=top-size;
+    }else{addr=requested;if(addr&15)return 0;}
+    if(addr<heap_start||!range(addr,size,heap_end))return 0;
+    for(const auto& [base,len]:allocations_)if(Q(addr)<Q(base)+len&&Q(base)<Q(addr)+size)return 0;
     allocations_.emplace(addr,size);std::fill_n(ram_.begin()+addr,size,0);return addr;
 }
 bool IopServices::release(U addr){return allocations_.erase(addr)==1;}
@@ -73,14 +82,14 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
         // Reset the native HLE services after validation. BOOTEND refers only
         // to this native service environment; no IRX instruction execution.
         std::fill(ram_.begin(),ram_.end(),0);allocations_.clear();reply_.clear();
-        ee_receive_=0;rpc_ready_=false;cdvd_ready_=false;media_mode_=0;
+        ee_receive_=0;rpc_ready_=false;cdvd_ready_=false;media_mode_=0;cdvd_error_=0;
         ee.sif().iop_reset();reboot_ticks_=64;
         return ++last_dma_;
     }else if(cid==0x80000009u){
         if(!rpc_ready_||count!=1||psize<36)return {};
         const U sid=get(cmd.data,32);
         U server=0,buff=0;
-        switch(sid){case 0x80000597u:server=0x2400;buff=0x3400;break;case 0x80000593u:server=0x2300;buff=0x3300;break;case 0x80000592u:server=0x2000;buff=0x3000;break;
+        switch(sid){case 0x8000059cu:server=0x2600;buff=0x3800;break;case 0x80000595u:server=0x2500;buff=0x3600;break;case 0x80000597u:server=0x2400;buff=0x3400;break;case 0x80000593u:server=0x2300;buff=0x3300;break;case 0x80000592u:server=0x2000;buff=0x3000;break;
             case 0x8000059au:server=0x2100;buff=0x3100;break;
             case 0x80000003u:server=0x2200;buff=0x3200;break;
             default:return {};}
@@ -93,7 +102,7 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
         const U fno=get(cmd.data,32),send=get(cmd.data,36),recv=physical(get(cmd.data,40)),n=get(cmd.data,44),rmode=get(cmd.data,48),server=get(cmd.data,52);
         if(!rmode||(n&&!recv)||n>64||!range(recv,n,ee_ram_size)||send!=dsize)return {};
         const Bytes empty;const Bytes& data=count==2?tx[0].data:empty;
-        U buff=server==0x2000?0x3000:server==0x2100?0x3100:server==0x2200?0x3200:server==0x2300?0x3300:server==0x2400?0x3400:0;
+        U buff=server==0x2000?0x3000:server==0x2100?0x3100:server==0x2200?0x3200:server==0x2300?0x3300:server==0x2400?0x3400:server==0x2500?0x3600:server==0x2600?0x3800:0;
         if(!buff||(send&&(count!=2||tx[0].dest!=buff)))return {};
         Bytes result(n);
         if(server==0x2000&&disc_&&fno==0&&send==4&&n>=4){
@@ -101,6 +110,29 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
             cdvd_ready_=mode!=5;put(result,0,1);
             // Native service ABI version 0x100 (no extended commands advertised).
             if(n>=12){put(result,4,0x100);put(result,8,0x100);}
+        }else if(server==0x2300&&disc_&&fno==4&&send==0&&n==4){
+            put(result,0,cdvd_error_);
+        }else if(server==0x2300&&disc_&&fno==3&&send==0&&n==4){
+            put(result,0,0x14); // DVD image
+        }else if(server==0x2500&&disc_&&fno==0xe&&send==0&&n==4){
+            put(result,0,cdvd_ready_?2:6);
+        }else if(server==0x2500&&disc_&&fno==1&&(send==20||send==24)&&n==0){
+            const U lba=get(data,0),sectors=get(data,4),dst=physical(get(data,8)),mode=get(data,12),alignment=physical(get(data,16));
+            const U progress=send==24?physical(get(data,20)):0;
+            const Q bytes=Q(sectors)*2048;
+            if((mode&0xff0000u)||!alignment||!range(alignment,48,ee_ram_size)||(progress&&!range(progress,4,ee_ram_size))||bytes>ee_ram_size||(bytes&&(!dst||!range(dst,U(bytes),ee_ram_size))))return {};
+            const auto overlaps=[](U a,Q an,U b,Q bn){return an&&bn&&Q(a)<Q(b)+bn&&Q(b)<Q(a)+an;};
+            if(overlaps(dst,bytes,alignment,48)||(progress&&(overlaps(dst,bytes,progress,4)||overlaps(alignment,48,progress,4))))return {};
+            // Unified guest RAM: no cache-line DMA fixups are needed. Report
+            // zero edge fragments to the original callback, after real reads.
+            Bytes payload(static_cast<std::size_t>(bytes));
+            cdvd_error_=0;
+            if(!cdvd_ready_)cdvd_error_=0x13;
+            else if(lba>disc_->blocks()||sectors>disc_->blocks()-lba)cdvd_error_=0x20;
+            else try{disc_->read_sectors(lba,sectors,payload.data());}catch(const std::exception&){cdvd_error_=0x30;}
+            if(!cdvd_error_&&bytes)ee.write(dst,payload.data(),payload.size());
+            std::array<B,48> edge{};ee.write(alignment,edge.data(),edge.size());
+            if(progress){Bytes pos(4);put(pos,0,cdvd_error_?0:U(bytes));ee.write(progress,pos.data(),4);}
         }else if(server==0x2300&&disc_&&fno==0x22&&send==4&&n>=4){
             auto mode=get(data,0);if(mode>2)return {};media_mode_=mode;put(result,0,1);
         }else if(server==0x2400&&disc_&&fno==0&&(send==292||send==300)&&n==4){
@@ -115,7 +147,8 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
                 std::copy_n(file->name.begin(),std::min<std::size_t>(15,file->name.size()),info.begin()+8);
                 std::copy(file->date.begin(),file->date.end(),info.begin()+24);ee.write(dst,info.data(),info.size());put(result,0,1);
             }else put(result,0,0);
-        }else if(server==0x2100&&disc_&&fno==0&&send==4&&n>=4){put(result,0,cdvd_ready_?2:6);}
+        }else if((server==0x2100||server==0x2600)&&disc_&&fno==0&&send==4&&n>=4&&get(data,0)<=1){put(result,0,cdvd_ready_?2:6);}
+        else if(server==0x2200&&fno==4&&send==12&&n==4){put(result,0,allocate(get(data,0),get(data,4),get(data,8)));}
         else if(server==0x2200&&send==4&&n>=4&&(fno==1||fno==2)){
             put(result,0,fno==1?allocate(get(data,0)):(release(get(data,0))?0:0xffffffffu));
         }else return {};

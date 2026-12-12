@@ -13,11 +13,11 @@ class IopServices {
     std::shared_ptr<const IsoDisc> disc_;
     U ee_receive_=0, last_dma_=0,reboot_ticks_=0;
     bool rpc_ready_=false,cdvd_ready_=false;
-    U media_mode_=0;
+    U media_mode_=0, cdvd_error_=0;
     std::vector<RomEntry> boot_modules_;
     std::map<U,U> allocations_;
     std::vector<std::uint8_t> reply_;
-    U allocate(U size);
+    U allocate(U size,U mode=0,U requested=0);
     bool release(U addr);
 public:
     explicit IopServices(std::shared_ptr<const IsoDisc> disc={}):disc_(std::move(disc)){}
@@ -27,7 +27,7 @@ public:
     bool deliver(EeMemory& ee);
     bool reply_pending()const{return !reply_.empty();}
     bool rpc_ready()const{return rpc_ready_;}
-    // Native read-only disc service; not yet exposed as guest CDVD RPC.
+    // Native read-only disc service for IOP memory.
     std::optional<IsoEntry> search_file(const std::string& name)const{return disc_?disc_->find(name):std::nullopt;}
     bool read_sectors(U lba,U count,U destination);
     std::uint8_t read8(U address)const{return ram_.at(address);}
