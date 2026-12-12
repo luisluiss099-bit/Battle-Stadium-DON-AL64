@@ -211,10 +211,10 @@ bool IopServices::tick(EeMemory& ee){
     if(!machine_)return true;
     if(++timer_phase_!=8)return true;timer_phase_=0;machine_->tick_timers(1);
     try{machine_->tick_audio(1,ram_);}catch(const std::exception& e){last_error_=e.what();return false;}
-    if(!machine_->timer_pending()&&!machine_->device_irq_pending()&&!machine_->delayed_worker_ready())return true;
+    if(!machine_->timer_pending()&&!machine_->device_irq_pending()&&!machine_->delayed_worker_ready()&&!machine_->alarm_pending())return true;
     auto machine=*machine_;auto ram=ram_;auto alloc=allocations_;
     if(machine.timer_pending()&&!machine.on_timer(ram,last_error_,&alloc))return false;
-    if(machine.device_irq_pending()||machine.delayed_worker_ready()){auto r=machine.run(ram,100000,nullptr,&alloc);if(r.stop!=IopStartResult::Stop::quiescent&&r.stop!=IopStartResult::Stop::returned){last_error_="IOP device worker pc="+std::to_string(r.pc)+" "+r.detail;return false;}}
+    if(machine.device_irq_pending()||machine.delayed_worker_ready()||machine.alarm_pending()){auto r=machine.run(ram,100000,nullptr,&alloc);if(r.stop!=IopStartResult::Stop::quiescent&&r.stop!=IopStartResult::Stop::returned){last_error_="IOP device worker pc="+std::to_string(r.pc)+" "+r.detail;return false;}}
     if(!machine.flush_dma(ee)){last_error_="IOP device SIF0 chain not armed";return false;}
     machine_=std::move(machine);ram_=std::move(ram);allocations_=std::move(alloc);return true;
 }

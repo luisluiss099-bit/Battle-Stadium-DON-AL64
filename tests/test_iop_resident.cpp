@@ -153,6 +153,16 @@ int main(){
     put(didelay.bytes,0,0x03e08021);put(didelay.bytes,4,0x2404012c);put(didelay.bytes,8,jal(didelay.base+0x70));put(didelay.bytes,12,0);put(didelay.bytes,16,0x02000008);put(didelay.bytes,20,0x24020000);
     didelay.imports.emplace(didelay.base+0x70,IopImport{"thbase",0x101,33});
     x=dmdelay.load(didelay,ram);check(x.stop==IopStartResult::Stop::returned&&x.steps>=11060&&x.result==0);
+    // Alarm callback runs guest code, re-arms once, then stops on zero return.
+    IopMachine am;IopImage ai_alarm;ai_alarm.base=ai_alarm.entry=0x57000;ai_alarm.name="alarm";ai_alarm.bytes.resize(512);
+    auto alw=[&](U off,U w){put(ai_alarm.bytes,off,w);};
+    alw(0,0x03e08021);alw(4,0x3c040005);alw(8,0x34847180);alw(12,0x3c050005);alw(16,0x34a57080);alw(20,0x3c060005);alw(24,0x34c67188);alw(28,jal(0x57100));alw(32,0);alw(36,0x02000008);alw(40,0);
+    alw(0x80,0x8c880000);alw(0x84,0);alw(0x88,0x25080001);alw(0x8c,0xac880000);alw(0x90,0x2d020002);alw(0x94,0x00021200);alw(0x98,0x03e00008);alw(0x9c,0);
+    alw(0x180,1024);ai_alarm.imports.emplace(0x57100,IopImport{"thbase",0x101,35});
+    x=am.load(ai_alarm,ram);check(x.stop==IopStartResult::Stop::returned&&x.result==0&&!am.alarm_pending());
+    am.tick_timers(1024);check(am.alarm_pending());x=am.run(ram);check(x.stop==IopStartResult::Stop::returned&&ram[0x57188]==1);
+    am.tick_timers(256);check(am.alarm_pending());x=am.run(ram);check(x.stop==IopStartResult::Stop::returned&&ram[0x57188]==2);
+    am.tick_timers(4096);check(!am.alarm_pending());
     // Enable DMA IRQ before registering the callback, then queue two transfers.
     // The second waits for the PCM consumer to release both physical buffers.
     IopMachine ad;IopImage ai;ai.base=ai.entry=0x52000;ai.name="adma";ai.bytes.resize(0x2000);
