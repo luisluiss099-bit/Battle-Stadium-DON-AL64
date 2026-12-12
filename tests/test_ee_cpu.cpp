@@ -52,6 +52,15 @@ int main(){
     c.gpr[8]={0x0706050403020100ULL,0x0f0e0d0c0b0a0908ULL};c.gpr[9]={0x1716151413121110ULL,0x1f1e1d1c1b1a1918ULL};c.sa_bits=8;
     word(m,0x231c,0x71084ee8); // QFSRV r9,r8,r8, aliased source halves
     check(step(c,m).stop==Stop::none&&c.gpr[9].lo==0x0807060504030201ULL&&c.gpr[9].hi==0x000f0e0d0c0b0a09ULL);
+    // Three-operand MADD and MADDU, including both accumulator banks.
+    c.pc=0x2320;c.lo=0xfffffffe;c.hi=0;c.gpr[3].lo=2;c.gpr[6].lo=3;c.gpr[4].hi=0x1234;
+    word(m,0x2320,0x70662000);
+    check(step(c,m).stop==Stop::none&&c.lo==4&&c.hi==1&&c.gpr[4].lo==4&&c.gpr[4].hi==0x1234);
+    c.gpr[3].lo=~0ULL;c.gpr[6].lo=2;c.lo=0;c.hi=0;
+    word(m,0x2324,0x70662000);check(step(c,m).stop==Stop::none&&c.lo==~1ULL&&c.hi==~0ULL&&c.gpr[4].lo==~1ULL);
+    c.lo1=0;c.hi1=0;word(m,0x2328,0x70662021);
+    check(step(c,m).stop==Stop::none&&c.lo1==~1ULL&&c.hi1==1&&c.hi==~0ULL);
+    word(m,0x232c,0x70660020);check(step(c,m).stop==Stop::none&&c.lo1==0xfffffffffffffffcULL&&c.hi1==1&&c.gpr[0].lo==0);
     c.pc=0x1028;
     word(m,0x1028,(3u<<26)|(0x1100u>>2));word(m,0x102c,0);
     check(step(c,m).stop==Stop::none&&c.gpr[31].lo==0x1030&&c.delay);

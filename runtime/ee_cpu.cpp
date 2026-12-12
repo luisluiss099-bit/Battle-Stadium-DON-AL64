@@ -259,7 +259,13 @@ StepResult step(EeCpu& c,EeMemory& m){
             m.write(base+begin,bytes,end-begin);break;
         }
         case 28:
-            if((fn==0x18||fn==0x19)&&!sa){
+            if((fn==0||fn==1||fn==0x20||fn==0x21)&&!sa){
+                const auto sw=[](U32 v){return std::int64_t(v)-(v&0x80000000u?0x100000000LL:0);};
+                auto& lo=(fn&0x20)?c.lo1:c.lo;auto& hi=(fn&0x20)?c.hi1:c.hi;
+                const U64 product=(fn&1)?U64(U32(a))*U32(b):U64(sw(U32(a))*sw(U32(b)));
+                const U64 result=((U64(U32(hi))<<32)|U32(lo))+product;
+                lo=sx32(U32(result));hi=sx32(U32(result>>32));put(rd,lo);
+            }else if((fn==0x18||fn==0x19)&&!sa){
                 const auto sw=[](U32 v){return std::int64_t(v)-(v&0x80000000u?0x100000000LL:0);};
                 U64 product=fn==0x18?U64(sw(U32(a))*sw(U32(b))):U64(U32(a))*U32(b);
                 c.lo1=sx32(U32(product));c.hi1=sx32(U32(product>>32));put(rd,c.lo1);
