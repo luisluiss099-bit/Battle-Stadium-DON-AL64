@@ -10,6 +10,9 @@ struct EeCpu {
     std::uint32_t sa_bits=0;
     std::array<std::uint32_t,32> fpr{};
     std::uint32_t fpu_acc=0, fcr31=0;
+    using VuVec=std::array<std::uint32_t,4>;
+    std::array<VuVec,32> vf{};
+    VuVec vu_acc{};
     std::uint32_t cop0_status=0x00010c01u,cop0_epc=0,cop0_error_epc=0;
     std::uint32_t cop0_taglo=0,cop0_taghi=0;
     std::uint32_t pc=0;

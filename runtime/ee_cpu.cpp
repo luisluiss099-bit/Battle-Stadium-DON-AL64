@@ -160,6 +160,10 @@ StepResult step(EeCpu& c,EeMemory& m){
                 }else if(fn<=3){
                     if(!arithmetic(x,y,fn,result))return stop(Stop::unsupported);
                     c.fpr[sa]=result;
+                }else if(fn>=0x1c&&fn<=0x1f){
+                    U32 product=0;
+                    if((fn>=0x1e&&sa)||!arithmetic(x,y,2,product)||!arithmetic(c.fpu_acc,product,fn&1,result))return stop(Stop::unsupported);
+                    if(fn>=0x1e)c.fpu_acc=result;else c.fpr[sa]=result;
                 }else if(fn>=0x18&&fn<=0x1a){
                     if(sa||!arithmetic(x,y,fn-0x18,result))return stop(Stop::unsupported);
                     c.fpu_acc=result;
@@ -181,8 +185,30 @@ StepResult step(EeCpu& c,EeMemory& m){
             }
             break;
         case 18:
+            if(rs>=16){
+                // Bounded VU0 macro-mode broadcast multiply/add, no microprogram or MAC flags.
+                const auto read_vf=[&](unsigned i){return i?c.vf[i]:EeCpu::VuVec{0,0,0,0x3f800000};};
+                const auto x=read_vf(rd),y=read_vf(rt);
+                unsigned operation=0,bc=fn&3;bool accumulator=false;
+                if(fn>=60){const auto f=sa*4+(fn&3);accumulator=true;
+                    if(f>=24&&f<28){operation=0;bc=f&3;}
+                    else if(f>=8&&f<12){operation=1;bc=f&3;}
+                    else return stop(Stop::unsupported);
+                }else if(fn>=8&&fn<12)operation=1;
+                else if(fn>=24&&fn<28)operation=0;
+                else return stop(Stop::unsupported);
+                auto result=accumulator?c.vu_acc:read_vf(sa);
+                for(unsigned i=0;i<4;++i)if(rs&(8u>>i)){
+                    U32 mul=0,val=0;if(!arithmetic(x[i],y[bc],2,mul))return stop(Stop::unsupported);
+                    if(operation){if(!arithmetic(c.vu_acc[i],mul,0,val))return stop(Stop::unsupported);}else val=mul;
+                    result[i]=val;
+                }
+                if(accumulator)c.vu_acc=result;else if(sa)c.vf[sa]=result;break;
+            }
             if(w&0x7fe)return stop(Stop::unsupported);
-            if(rs==6&&rd==28)m.graphics().vu_reset(U32(b));
+            if(rs==5){if(rd)c.vf[rd]={U32(b),U32(b>>32),U32(c.gpr[rt].hi),U32(c.gpr[rt].hi>>32)};}
+            else if(rs==1){const auto v=rd?c.vf[rd]:EeCpu::VuVec{0,0,0,0x3f800000};if(rt)c.gpr[rt]={U64(v[0])|(U64(v[1])<<32),U64(v[2])|(U64(v[3])<<32)};}
+            else if(rs==6&&rd==28)m.graphics().vu_reset(U32(b));
             else if(rs==2&&rd==28)put(rt,sx32(m.graphics().vu_control()));
             else if(rs==2&&rd==29)put(rt,0); // idle, no VU microprogram accepted
             else return stop(Stop::unsupported);
@@ -271,6 +297,12 @@ StepResult step(EeCpu& c,EeMemory& m){
             const U64 lo=U64(m.read32(addr))|(U64(m.read32(addr+4))<<32);
             const U64 hi=U64(m.read32(addr+8))|(U64(m.read32(addr+12))<<32);
             if(rt)c.gpr[rt]={lo,hi};break;
+        }
+        case 54:case 62:{
+            const U32 addr=U32(a+sx16(imm));if(addr&15)return stop(Stop::unsupported);
+            if(op==54){EeCpu::VuVec v{};for(unsigned j=0;j<4;++j)v[j]=m.read32(addr+4*j);if(rt)c.vf[rt]=v;}
+            else{const auto v=rt?c.vf[rt]:EeCpu::VuVec{0,0,0,0x3f800000};std::uint8_t data[16];for(unsigned j=0;j<16;++j)data[j]=std::uint8_t(v[j/4]>>((j%4)*8));m.write(addr,data,16);}
+            break;
         }
         case 31:{
             const U32 addr=U32(a+sx16(imm));

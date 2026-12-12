@@ -154,5 +154,18 @@ int main(){
     check(step(c,m).stop==Stop::none&&c.fpr[4]==0xbf800000);
     c.fpr[2]=0x9a400000;word(m,0x2208,cop(2,2,3,2));
     check(step(c,m).stop==Stop::none&&c.fpr[3]==0);
+    c.pc=0x2240;c.gpr[1].lo=0x10000;
+    for(unsigned j=0;j<4;++j)word(m,0x10000+4*j,0x40000000);
+    word(m,0x2240,i(54,1,5,0));word(m,0x2244,i(54,1,1,0));
+    word(m,0x2248,0x4bc129bc); // VMULAx.xyz ACC, vf5, vf1
+    word(m,0x224c,(18u<<26)|(30u<<21)|(1u<<16)|(5u<<11)|(9u<<6)|8u);
+    word(m,0x2250,i(62,1,9,16));
+    for(unsigned j=0;j<5;++j)check(step(c,m).stop==Stop::none);
+    check(m.read32(0x10010)==0x41000000&&m.read32(0x10018)==0x41000000&&m.read32(0x1001c)==0);
+    c.gpr[7]={0x1234567890abcdefULL,0x1122334455667788ULL};
+    word(m,0x2254,(18u<<26)|(5u<<21)|(7u<<16)|(3u<<11));word(m,0x2258,(18u<<26)|(1u<<21)|(8u<<16)|(3u<<11));
+    check(step(c,m).stop==Stop::none&&step(c,m).stop==Stop::none&&c.gpr[7].lo==c.gpr[8].lo&&c.gpr[7].hi==c.gpr[8].hi);
+    c.fpu_acc=0x3f800000;c.fpr[1]=0x40000000;c.fpr[2]=0x40400000;
+    word(m,0x225c,cop(2,1,3,0x1c));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x40e00000);
     std::cout<<"EE CPU checks passed\n";
 }

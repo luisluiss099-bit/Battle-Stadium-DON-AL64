@@ -89,6 +89,13 @@ public:
         if(EeIpu::handles(addr)&&len==4){auto v=std::uint32_t(src[0])|(std::uint32_t(src[1])<<8)|(std::uint32_t(src[2])<<16)|(std::uint32_t(src[3])<<24);if(ipu_.write(addr,v))timers_.raise(1u<<8);return;}
         if((EeTimers::handles(addr)||EeGraphicsControl::handles(addr)||EeDmac::handles(addr)||EeSifRegisters::handles(addr))&&len==4){
             const auto value=std::uint32_t(src[0])|(std::uint32_t(src[1])<<8)|(std::uint32_t(src[2])<<16)|(std::uint32_t(src[3])<<24);
+            if((addr==0x1000d000u||addr==0x1000d400u)&&(value&0x100)){
+                if(value!=0x100u&&value!=0x101u)throw std::out_of_range("unsupported SPR DMA mode");
+                const auto madr=dmac_.read(addr+0x10),sadr=dmac_.read(addr+0x80)&0x3fffu,n=dmac_.read(addr+0x20)*16;
+                auto p=physical(madr);if((madr&15)||(sadr&15))throw std::out_of_range("unaligned SPR DMA");check(p,n);
+                for(std::uint32_t i=0;i<n;++i){auto& b=scratch_[(sadr+i)&0x3fff];if(addr==0x1000d000u)ram_[p+i]=b;else b=ram_[p+i];}
+                dmac_.complete_spr(addr==0x1000d000u?8:9,value,n);return;
+            }
             if(addr==0x10009000u&&(value&~0xc0u)==0x105){vif1_chain(value);return;}
             if(addr==0x1000a000u&&value==0x101){
                 auto p=physical(dmac_.read(0x1000a010)),qwc=dmac_.read(0x1000a020);

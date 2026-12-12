@@ -88,5 +88,11 @@ int main(){
     require(!ipu.push(iq,16)&&!ipu.push(iq,16)&&ipu.write(0x10002000,0x60000000)&&ipu.vq(17)==1,"IPU VQ table");
     rejected([&]{ipu.write(0x10002000,0x20000000);});
     write32(0x1000f000,1u<<8);write32(0x10002000,0);require(image.memory.read32(0x1000f000)&(1u<<8),"IPU command IRQ");
+    // Normal SPR transfers copy actual bytes, wrap SADR, and set completion bits.
+    write32(0x70003ff0,0xdeadbeef);write32(0x70000000,0x01234567);
+    write32(0x1000d010,0x8000);write32(0x1000d080,0x70003ff0);write32(0x1000d020,2);write32(0x1000d000,0x100);
+    require(image.memory.read32(0x8000)==0xdeadbeef&&image.memory.read32(0x8010)==0x01234567&&image.memory.read32(0x1000d020)==0&&(image.memory.read32(0x1000e010)&256),"SPR DMA from scratchpad");
+    write32(0x1000d410,0x8000);write32(0x1000d480,0x100);write32(0x1000d420,2);write32(0x1000d400,0x100);
+    require(image.memory.read32(0x70000100)==0xdeadbeef&&image.memory.read32(0x70000110)==0x01234567&&(image.memory.read32(0x1000e010)&512),"SPR DMA to scratchpad");
     std::cout<<"EE memory and ELF loader checks passed\n";
 }

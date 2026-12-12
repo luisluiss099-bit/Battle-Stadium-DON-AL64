@@ -142,3 +142,7 @@ Original-disc tracing confirms sound driver completion status now returns 1 and 
 ### IPU tables and EE floating-point checkpoint
 
 Implemented idle IPU reset, FIFO, BCLR, SETIQ and SETVQ with real table consumption and completion IRQ, plus SETTH register state. Active MPEG decoding remains unsupported. Added finite MAX.S/MIN.S and flush-to-zero on arithmetic underflow (FPU flags and extended values remain incomplete). Original-disc probe passed IPU initialization, then reached 301,883,416 runtime iterations at EE PC 0x2bbd6c, instruction 0xd8a10000 (LQC2). 49,449 mixed frames remained silent. 14 local CTest and five Python suites passed before the final underflow fix; CPU regression also passed afterwards. No gameplay or Android display verified. Reference: https://psi-rockin.github.io/ps2tek/ .
+
+### VU0 macro geometry and scratchpad DMA checkpoint
+
+Added bounded VU0 vector register transfers (LQC2/SQC2, QMTC2/QMFC2), broadcast multiply/accumulate macro operations, finite scalar MADD/MSUB family, and normal SPR DMA copying between RAM and scratchpad. Original-disc run passes the observed vector matrix routine and SPR DMA, then stops at runtime iteration 303,090,214 at PC 0x2d7bc8, instruction 0x46005283 (DIV.S). All 14 local CTest and 5 Python suites passed. VU microprograms, complete flags/precision, rendered Android display, sound and controls remain unverified; no playable release. 49,677 mixed frames are still silent. Reference: https://psi-rockin.github.io/ps2tek/ .
