@@ -8,13 +8,15 @@
 #include <vector>
 #include "ee_gs.hpp"
 namespace al64 {
-// Initial synchronous VU1 interpreter. No hardware pipeline/flag timing yet.
+// Synchronous VU1 interpreter; MAC flags have fixed issue-pair latency.
+// Full FMAC register hazards and scalar pipeline timing are not modeled.
 class EeVu1 {
     using U=std::uint32_t;using H=std::uint16_t;
 public:
     using Vec=std::array<U,4>;using Data=std::array<Vec,1024>;using Micro=std::array<U,4096>;
 private:
     std::array<Vec,32> vf_{};std::array<H,16> vi_{};Vec acc_{};U imm_=0;
+    H mac_=0;std::array<H,4> mac_pending_{};
     Vec vf(unsigned r)const{return r?vf_[r]:Vec{0,0,0,0x3f800000};}
     H vi(unsigned r)const{if(r>15)throw std::out_of_range("VU1 integer register");return r?vi_[r]:0;}
     void put(unsigned r,U v){if(r>15)throw std::out_of_range("VU1 integer destination");if(r)vi_[r]=H(v);}
@@ -43,7 +45,17 @@ private:
         else fail("upper unsupported",pc,w);
         if(op>6)fail("upper unsupported",pc,w);
         auto x=old.vf(s),y=old.vf(t);Vec result=acc?old.acc_:old.vf(dst);
-        for(unsigned k=0;k<4;++k)if(lane(m,k)){double a=number(x[k]),b=number(bc==5?imm_:y[bc==4?k:bc]),c=number(old.acc_[k]);double z=op==0?a+b:op==1?a-b:op==2?c+a*b:op==3?c-a*b:op==4?std::max(a,b):op==5?std::min(a,b):a*b;result[k]=pack(z);}
+        H flags=0;
+        for(unsigned k=0;k<4;++k)if(lane(m,k)){
+            double a=number(x[k]),b=number(bc==5?imm_:y[bc==4?k:bc]),c=number(old.acc_[k]);
+            double z=op==0?a+b:op==1?a-b:op==2?c+a*b:op==3?c-a*b:op==4?std::max(a,b):op==5?std::min(a,b):a*b;
+            result[k]=pack(z);unsigned bit=8u>>k;
+            if(result[k]>>31)flags|=H(bit<<4);
+            if(z==0.0)flags|=H(bit);
+            else if((result[k]&0x7fffffff)==0)flags|=H(bit|(bit<<8));
+            else if((result[k]&0x7f800000)==0x7f800000)flags|=H(bit<<12);
+        }
+        if(op!=4&&op!=5)mac_pending_.back()=flags;
         if(acc)acc_=result;else if(dst)vf_[dst]=result;
     }
     static void kick(unsigned start,const Data& data,EeGs* gs){
@@ -68,6 +80,7 @@ public:
         unsigned target=0;bool delayed=false,end=false;
         for(unsigned steps=0;steps<100000;++steps){
             if(pc>=2048)throw std::out_of_range("VU1 PC bounds");
+            mac_=mac_pending_[0];for(unsigned i=0;i<3;++i)mac_pending_[i]=mac_pending_[i+1];
             U l=code[pc*2],u=code[pc*2+1];EeVu1 old=*this;bool jump=false;unsigned next=0;
             if(u>>31)imm_=l;
             upper(u,pc,old);
@@ -83,6 +96,9 @@ public:
                 case 4:if(!m||(m&(m-1)))fail("ILW mask",pc,l);for(unsigned k=0;k<4;++k)if(lane(m,k))put(t,data[addr(s)][k]);break;
                 case 5:for(unsigned k=0;k<4;++k)if(lane(m,k))data[addr(s)][k]=old.vi(t);break;
                 case 8:case 9:{U n=((l>>10)&0x7800)|(l&2047);put(t,op==8?old.vi(s)+n:old.vi(s)-n);break;}
+                case 0x18:put(t,old.mac_==old.vi(s));break;
+                case 0x1a:put(t,old.mac_&old.vi(s));break;
+                case 0x1b:put(t,old.mac_|old.vi(s));break;
                 case 0x20:branch(true);break;
                 case 0x21:put(t,pc+2);branch(true);break;
                 case 0x24:case 0x25:if(op==0x25)put(t,pc+2);jump=true;next=old.vi(s)&2047;break;
@@ -108,7 +124,7 @@ public:
                 default:fail("lower unsupported",pc,l);
                 }
             }
-            if(end)return steps+1;
+            if(end){mac_=mac_pending_.back();mac_pending_.fill(mac_);return steps+1;}
             if(delayed&&jump)fail("branch in delay slot",pc,l);
             pc=delayed?target:((pc+1)&2047);delayed=jump;target=next;end=(u&0x40000000)!=0;
         }

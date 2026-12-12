@@ -223,5 +223,23 @@ int main(){
     mc[2]=0x80000000u|(1u<<11)|(27u<<6)|60;mc[3]=0x400002ff;
     mc[4]=lnop;mc[5]=vnop;
     require(vu.run(0,0,0,vd,mc,&vgs)==3&&(vgs.read(0x12001000)&2),"VU1 XGKICK FINISH");
+    // MAC sign/zero flags become visible four issued pairs after arithmetic.
+    EeVu1 fv;EeVu1::Data fd{};EeVu1::Micro fc{};
+    fd[0]={0xbf800000,0,0x3f800000,0xbf800000};
+    auto fp=[&](unsigned i,std::uint32_t l,std::uint32_t u=0x2ff){fc[2*i]=l;fc[2*i+1]=u;};
+    fp(0,(15u<<21)|(2u<<16)); // LQ vf2,0(vi0)
+    fp(1,(8u<<25)|(4u<<16)|0xff); // IADDIU vi4,vi0,255
+    fp(2,lnop,(15u<<21)|(2u<<11)|(3u<<6)|40); // ADD vf3,vf2,vf0 -> -1,0,1,0
+    fp(3,(0x1au<<25)|(5u<<16)|(4u<<11)); // too early
+    fp(4,lnop);fp(5,lnop);
+    fp(6,(0x1au<<25)|(6u<<16)|(4u<<11)); // now 0x85
+    fp(7,(8u<<25)|(7u<<16)|0x85);
+    fp(8,(0x18u<<25)|(8u<<16)|(7u<<11));
+    fp(9,(0x1bu<<25)|(9u<<16)|(4u<<11));
+    fp(10,(5u<<25)|(8u<<21)|(5u<<16)|1);
+    fp(11,(5u<<25)|(8u<<21)|(6u<<16)|2);
+    fp(12,(5u<<25)|(8u<<21)|(8u<<16)|3,0x400002ff);
+    fp(13,(5u<<25)|(8u<<21)|(9u<<16)|4);
+    require(fv.run(0,0,0,fd,fc)==14&&fd[1][0]==0&&fd[2][0]==0x85&&fd[3][0]==1&&fd[4][0]==0xff,"VU1 MAC flags and issue latency");
     std::cout<<"EE memory and ELF loader checks passed\n";
 }
