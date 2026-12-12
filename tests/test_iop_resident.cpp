@@ -185,9 +185,10 @@ int main(){
     put(ai.bytes,0x200,0x8c880000);put(ai.bytes,0x204,0);put(ai.bytes,0x208,0x25080001);put(ai.bytes,0x20c,0xac880000);put(ai.bytes,0x210,0x03e00008);put(ai.bytes,0x214,0x24020001);
     for(U j=0x1000;j<0x2000;j+=2){ai.bytes[j]=0;ai.bytes[j+1]=0x20;}
     x=ad.load(ai,ram);check(x.stop==IopStartResult::Stop::returned&&ram[ai.base+0x300]==1&&!ad.device_irq_pending());
-    ad.tick_audio(768*256,ram);check(!ad.device_irq_pending());
+    ad.capture_audio(true);ad.tick_audio(768*256,ram);check(!ad.device_irq_pending());
     ad.tick_audio(768*256,ram);check(ad.device_irq_pending());
     x=ad.run(ram);check(x.stop==IopStartResult::Stop::returned&&ram[ai.base+0x300]==2&&!ad.device_irq_pending());
     auto stats=ad.audio_stats();check(stats[0]>=512&&stats[1]>=512&&stats[2]>0);
+    auto pcm=ad.take_audio();check(pcm.size()>=1024&&std::any_of(pcm.begin(),pcm.end(),[](auto s){return s!=0;})&&ad.take_audio().empty());
     std::cout<<"IOP event/semaphore scheduler, resident linking and guest RPC callback checks passed\n";
 }

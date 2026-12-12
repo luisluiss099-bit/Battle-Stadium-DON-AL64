@@ -162,7 +162,7 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
                 const U arglen=get(data,4);if(arglen>252){last_error_="LOADFILE argument length";return {};}
                 Bytes args(data.begin()+260,data.begin()+260+arglen),raw(ram_.begin()+addr,ram_.begin()+addr+it->second);
                 auto estimate=relocate_irx(raw,0x10000);
-                auto alloc=allocations_;auto ram=ram_;auto machine=machine_.value_or(IopMachine{});machine.set_pad(pad_connected_,pad_buttons_);
+                auto alloc=allocations_;auto ram=ram_;auto machine=machine_.value_or(IopMachine{});machine.set_pad(pad_connected_,pad_buttons_);machine.capture_audio(capture_pcm_);
                 const U size=(U(estimate.bytes.size())+15)&~15u;
                 if(!machine_){
                     for(const auto& [base,len]:alloc)if(Q(base)+len>module_stack_base)throw std::runtime_error("IOP stack reservation overlaps allocation");

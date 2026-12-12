@@ -35,6 +35,8 @@ class IopMachine {
     U sample_phase=0;
     std::uint64_t audio_frames=0,audio_nonzero=0;
     U audio_peak=0;
+    bool capture_pcm_=false;
+    std::vector<std::int16_t> pcm_;
     struct HardTimer {U prescale=0,mode=0,count=0,compare=0,phase=0,handler=0,arg=0,gp=0;bool running=false,pending=false;};
     std::array<HardTimer,6> hard_timers{};
     IopSync sync;
@@ -115,9 +117,11 @@ public:
     void tick_timers(U cycles){system_ticks+=cycles;delay_ready|=sync.tick_delays(system_ticks);for(unsigned i=0;i<6;++i){auto& t=hard_timers[i];if(!t.running)continue;const auto elapsed=std::uint64_t(t.phase)+cycles;t.phase=U(elapsed%t.prescale);const auto next=std::uint64_t(t.count)+elapsed/t.prescale;
         if(t.handler&&t.compare&&next>=t.compare){t.pending=true;t.count=U(next%t.compare);}else t.count=U(next);if(i<3)t.count&=65535;}}
     bool device_irq_pending()const{if(!intr_enabled||irq_saved)return false;for(unsigned core=0;core<2;++core){U line=core?0x28:0x24;if(spu_dma_irq[core]&&irq[line].enabled&&irq[line].handler)return true;}return false;}
+    void capture_audio(bool enable){capture_pcm_=enable;if(!enable)pcm_.clear();}
+    std::vector<std::int16_t> take_audio(){auto out=std::move(pcm_);pcm_.clear();return out;}
     void tick_audio(U cycles,const std::vector<B>& ram){
         const auto elapsed=std::uint64_t(sample_phase)+cycles;sample_phase=U(elapsed%768);
-        for(auto frames=elapsed/768;frames;--frames){auto f=spu2.render_frame();++audio_frames;if(f[0]||f[1])++audio_nonzero;audio_peak=std::max({audio_peak,U(std::abs(int(f[0]))),U(std::abs(int(f[1])))});for(unsigned i=0;i<2;++i)pump_spu_dma(i,ram);}
+        for(auto frames=elapsed/768;frames;--frames){auto f=spu2.render_frame();if(capture_pcm_&&pcm_.size()<16384){pcm_.push_back(f[0]);pcm_.push_back(f[1]);}++audio_frames;if(f[0]||f[1])++audio_nonzero;audio_peak=std::max({audio_peak,U(std::abs(int(f[0]))),U(std::abs(int(f[1])))});for(unsigned i=0;i<2;++i)pump_spu_dma(i,ram);}
     }
     std::array<std::uint64_t,3> audio_stats()const{return {audio_frames,audio_nonzero,audio_peak};}
     bool timer_pending()const{for(auto& t:hard_timers)if(t.pending)return true;return false;}

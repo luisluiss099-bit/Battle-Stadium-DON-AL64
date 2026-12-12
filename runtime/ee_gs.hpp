@@ -14,6 +14,7 @@ class EeGs {
     using U=std::uint32_t;using Q=std::uint64_t;
     std::array<Q,15> display_{};
     U video_clock_=0,video_period_=0;
+    std::uint64_t frame_epoch_=0;
     Q csr_=0x551b4000u,imr_=0x7f00u,busdir_=0,siglbl_=0;
     std::vector<U> vram_=std::vector<U>(1u<<20,0);
     std::array<Q,128> regs_{};
@@ -276,9 +277,10 @@ public:
     U tick(){
         if(!video_period_)return 0;
         if(++video_clock_==video_period_*9/10){csr_|=8;csr_^=0x2000;return 1u<<2;}
-        if(video_clock_>=video_period_){video_clock_=0;return 1u<<3;}
+        if(video_clock_>=video_period_){video_clock_=0;++frame_epoch_;return 1u<<3;}
         return 0;
     }
+    std::uint64_t frame_epoch()const{return frame_epoch_;}
     void set_crt(U interlaced,U mode,U frame){
         if(interlaced>1||frame>1||(mode!=2&&mode!=3))throw std::out_of_range("Unsupported CRT mode");
         display_[2]=interlaced|(frame<<1);

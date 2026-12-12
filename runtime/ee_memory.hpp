@@ -133,7 +133,9 @@ public:
         std::fill_n(ram_.begin() + addr, len, 0);
     }
     std::uint8_t read8(std::uint32_t addr) const {
-        addr=physical(addr);if(scratch_addr(addr))return scratch_[addr-0x70000000u];check(addr, 1);
+        addr=physical(addr);if(scratch_addr(addr))return scratch_[addr-0x70000000u];
+        if(EeDmac::handles(addr&~3u))return std::uint8_t(dmac_.read(addr&~3u)>>((addr&3)*8));
+        check(addr, 1);
         return ram_[addr];
     }
     std::uint32_t read32(std::uint32_t addr) const {

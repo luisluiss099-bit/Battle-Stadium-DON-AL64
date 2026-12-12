@@ -20,6 +20,7 @@ class IopServices {
     std::map<U,U> allocations_;
     std::vector<std::uint8_t> reply_;
     std::optional<IopMachine> machine_;
+    bool capture_pcm_=false;
     bool pad_connected_=false;std::uint16_t pad_buttons_=0;
     std::map<U,U> resident_modules_;
     U next_module_id_=32,timer_phase_=0;
@@ -30,6 +31,8 @@ public:
     explicit IopServices(std::shared_ptr<const IsoDisc> disc={}):disc_(std::move(disc)){}
     void set_pad(bool connected,std::uint16_t buttons=0){pad_connected_=connected;pad_buttons_=buttons;if(machine_)machine_->set_pad(connected,buttons);}
     std::uint64_t pad_polls()const{return machine_?machine_->pad_polls():0;}
+    void capture_audio(bool enabled){capture_pcm_=enabled;if(machine_)machine_->capture_audio(enabled);}
+    std::vector<std::int16_t> take_audio(){return machine_?machine_->take_audio():std::vector<std::int16_t>{};}
     void start(EeMemory& ee);
     std::optional<U> submit(EeMemory& ee,U descriptors,U count);
     bool completed(U id)const{return id&&id<=last_dma_;}
