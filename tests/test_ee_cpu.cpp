@@ -36,5 +36,14 @@ int main(){
     word(m,0x1100,r(31,0,0,8));word(m,0x1104,0);
     check(step(c,m).stop==Stop::none&&c.delay);
     check(step(c,m).stop==Stop::none&&c.pc==0x1030);
+    c.gpr[7].lo=0x80000005u;
+    word(m,0x1030,i(1,7,0x19,3));
+    word(m,0x1034,i(1,7,0x18,3));
+    word(m,0x1038,(17u<<26)|(4u<<21)|(7u<<16)|(12u<<11));
+    word(m,0x103c,(17u<<26)|(8u<<16)|(12u<<11));
+    check(step(c,m).stop==Stop::none&&c.sa_bits==96);
+    check(step(c,m).stop==Stop::none&&c.sa_bits==48);
+    check(step(c,m).stop==Stop::none&&c.fpr[12]==0x80000005u);
+    check(step(c,m).stop==Stop::none&&c.gpr[8].lo==0xffffffff80000005ULL);
     std::cout<<"EE CPU checks passed\n";
 }

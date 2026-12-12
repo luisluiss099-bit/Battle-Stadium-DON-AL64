@@ -50,6 +50,18 @@ StepResult step(EeCpu& c,EeMemory& m){
             case 0x2f: if(sa)return stop(Stop::unsupported);put(rd,a-b);break;
             default:return stop(Stop::unsupported);
             }break;
+        case 1:
+            if(rt==0x18)c.sa_bits=U32((a^imm)&15)*8;
+            else if(rt==0x19)c.sa_bits=U32((a^imm)&7)*16;
+            else return stop(Stop::unsupported);
+            break;
+        case 17:
+            // Raw register transfer only, no arithmetic or FPU timing.
+            if((w&0x7ff)!=0)return stop(Stop::unsupported);
+            if(rs==4)c.fpr[rd]=U32(b);
+            else if(rs==0)put(rt,sx32(c.fpr[rd]));
+            else return stop(Stop::unsupported);
+            break;
         case 2:jump(((p+4)&0xf0000000u)|((w&0x03ffffffu)<<2));break;
         case 3:put(31,sx32(p+8));jump(((p+4)&0xf0000000u)|((w&0x03ffffffu)<<2));break;
         case 4:cond(a==b);break;

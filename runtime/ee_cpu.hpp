@@ -7,6 +7,8 @@ struct alignas(16) EeReg { std::uint64_t lo=0, hi=0; };
 struct EeCpu {
     std::array<EeReg,32> gpr{};
     std::uint64_t hi=0,lo=0,hi1=0,lo1=0;
+    std::uint32_t sa_bits=0;
+    std::array<std::uint32_t,32> fpr{};
     std::uint32_t pc=0;
     bool delay=false;
     std::uint32_t target=0;
