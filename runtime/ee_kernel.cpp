@@ -86,7 +86,12 @@ StepResult kernel_step(EeKernel& k,EeCpu& c,EeMemory& m){
         return {Stop::none,c.pc,0};
     }
     m.timers().tick();const auto video_event=m.gs().tick();m.timers().raise(video_event);
-    if((video_event&(1u<<2))&&k.vsync_flag){write_word(m,k.vsync_flag,1);if(k.vsync_csr){auto csr=m.gs().read(0x12001000);write_word(m,k.vsync_csr,U32(csr));write_word(m,k.vsync_csr+4,U32(csr>>32));}}
+    if((video_event&(1u<<2))&&k.vsync_flag){
+        // The SDK registers a stack-local notification for each wait. Retire
+        // the registration on delivery, so later vblanks cannot corrupt a reused frame.
+        const U32 flag=k.vsync_flag,csr_address=k.vsync_csr;k.vsync_flag=k.vsync_csr=0;
+        write_word(m,flag,1);if(csr_address){auto csr=m.gs().read(0x12001000);write_word(m,csr_address,U32(csr));write_word(m,csr_address+4,U32(csr>>32));}
+    }
     if(k.iop){if(!k.iop->tick(m))return {Stop::unsupported,c.pc,0};if(video_event&&!k.iop->on_vblank(m,(video_event&(1u<<3))?1:0))return {Stop::unsupported,c.pc,0};k.iop->deliver(m);}
     const auto dma=m.dmac().pending();
     if(dma&&!c.delay&&!k.custom_active&&!k.irq_active&&(c.cop0_status&0x10801u)==0x10801u&&!(c.cop0_status&6)){

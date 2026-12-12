@@ -124,5 +124,10 @@ int main(){
     word(m,0x3000,0);word(m,vc.pc,0x08001401);word(m,vc.pc+4,0);m.gs().set_crt(0,2,0);
     for(unsigned i=0;i<4428000;++i)check(kernel_step(vk,vc,m).stop==Stop::none);
     check(m.read32(0x3000)==1&&m.read32(0x3018)==std::uint32_t(m.gs().read(0x12001000)));
+    // VSync notification is retired after delivery; reused stack memory is not overwritten.
+    check(vk.vsync_flag==0&&vk.vsync_csr==0);
+    word(m,0x3000,0x12345678);word(m,0x3018,0x87654321);
+    for(unsigned i=0;i<4920000;++i)check(kernel_step(vk,vc,m).stop==Stop::none);
+    check(m.read32(0x3000)==0x12345678&&m.read32(0x3018)==0x87654321);
     std::cout<<"Kernel diagnostic tests passed\n";
 }

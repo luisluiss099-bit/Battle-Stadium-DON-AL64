@@ -162,3 +162,7 @@ GS accepts PACKED STQ/UV/XYZF2 and ADC/no-draw vertex kicks, untextured triangle
 ### 16-bit depth buffer checkpoint
 
 Original sprite uses FRAME 0xffffffff000a0000, ZBUF 0x0a000118 and TEST 0x3140a (color write fully masked, PSMZ16S). Added halfword-swizzled PSMZ16/PSMZ16S reads/writes for sprites and triangles, preserving adjacent halfwords and framebuffer masks. Original ISO passes the former GS stop and reaches 401,450,401 runtime iterations, then faults attempting unaligned EE PC 0x1. 66,568 mixed audio frames are silent. All 14 CTest and five Python suites pass locally. Still no original visible frame or playable build. Reference: https://psi-rockin.github.io/ps2tek/ .
+
+### VSYNC stack corruption checkpoint
+
+Original-disc trace: SetVSyncFlag last registered stack pointers 0x1f7fdc0/0x1f7fdc8 at iteration 243,430,537. The saved return PC 0x131d34 was written there by original code at iteration 356,970,643; stale VBLANK notification overwrote it with 1 at iteration 361,483,093. Retire the notification on delivery (bounded SDK-compatible one-shot behavior; not full BIOS verification). Regression checks that a later VBLANK cannot overwrite reused memory. Original ISO reaches the 500,000,000 runtime iteration cap at EE PC 0x2d4790, beyond the old PC=1 fault; further IOP heap allocations occur. 83,514 mixed audio frames are silent. All 14 CTest and five Python tests pass locally. No actual gameplay or visible frame verified.
