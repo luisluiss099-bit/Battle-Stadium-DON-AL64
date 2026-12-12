@@ -39,6 +39,11 @@ int main(){
     check(step(c,m).stop==Stop::none&&c.gpr[8].lo==0x00ff000000ff0080ULL&&c.gpr[8].hi==0x00ff000000ff0000ULL);
     c.gpr[9]={0x0004000300020001ULL,0x0008000700060005ULL};word(m,0x2308,(28u<<26)|(9u<<21)|(8u<<16)|(9u<<11)|(27u<<6)|8u);
     check(step(c,m).stop==Stop::none&&c.gpr[9].lo==0xff00ff00ff00ff80ULL&&c.gpr[9].hi==0x0807060504030201ULL);
+    // Noncanonical rs field in inline MPEG constant has no effect on DSRA32.
+    c.pc=0x230c;c.gpr[31].lo=0x8000000000000000ULL;word(m,0x230c,0x00ff00ff);
+    check(step(c,m).stop==Stop::none&&c.pc==0x2310&&c.gpr[0].lo==0);
+    word(m,0x2310,(7u<<21)|(31u<<16)|(10u<<11)|(3u<<6)|0x3fu);
+    check(step(c,m).stop==Stop::none&&c.gpr[10].lo==0xfffffffff0000000ULL);
     c.pc=0x1028;
     word(m,0x1028,(3u<<26)|(0x1100u>>2));word(m,0x102c,0);
     check(step(c,m).stop==Stop::none&&c.gpr[31].lo==0x1030&&c.delay);

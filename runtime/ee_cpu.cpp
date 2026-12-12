@@ -100,7 +100,8 @@ StepResult step(EeCpu& c,EeMemory& m){
             case 0x38:case 0x3c:if(rs)return stop(Stop::unsupported);put(rd,b<<(sa+(fn==0x3c?32:0)));break;
             case 0x3a:case 0x3e:if(rs)return stop(Stop::unsupported);put(rd,b>>(sa+(fn==0x3e?32:0)));break;
             case 0x3b:case 0x3f:{
-                if(rs)return stop(Stop::unsupported);
+                // R5900 immediate arithmetic shifts ignore the unused rs field.
+                // The original MPEG packer executes an inline constant encoded as DSRA32 to r0.
                 unsigned sh=sa+(fn==0x3f?32:0);
                 put(rd,(b>>sh)|((b>>63)&&sh?(~0ULL<<(64-sh)):0));break;
             }

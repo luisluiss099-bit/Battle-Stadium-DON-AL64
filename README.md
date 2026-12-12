@@ -240,3 +240,7 @@ Original-disc probe with corrected long AC codes reached 3,987,456,095 iteration
 ### Initial IPU CSC color conversion
 
 Implemented multi-macroblock RAW8 to RGB32/RGB16 conversion with fixed-point color coefficients, alpha thresholds, optional ordered dithering and output DMA backpressure. Regression verifies two consecutive DMA macroblocks, black/white pixels, and RGB16 alpha. All 15 CTest and five Python checks passed locally. Actual movie CSC invocation and display have not yet been validated. The preceding original-disc run reached 3,987,456,307 iterations, PC 0x106c30, word 0x00ff00ff, after the RAW16 packing instructions succeeded. Prior e1bc891 passed native and Android ARM64 CI. No external source files or game assets included.
+
+### MPEG inline shift decoding
+
+Allow the unused rs field of immediate arithmetic shifts to be ignored, including 0x00ff00ff (DSRA32 to r0) encountered by the original RAW16 packer. No PC-specific bypass. Regression checks the original word and a nonzero destination arithmetic shift. All 15 CTest and five Python checks passed locally. Original-disc continuation remains to be verified.
