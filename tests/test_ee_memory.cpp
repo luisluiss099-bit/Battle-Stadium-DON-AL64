@@ -108,5 +108,29 @@ int main(){
     put(vpacket,44,0x20000000);put(vpacket,48,0xe4);put(vpacket,52,0x7c0103ff);for(unsigned j=0;j<4;++j)put(vpacket,56+j*4,300+j);
     vg.stream(0x10005000,vpacket.data(),vpacket.size(),nullptr);
     require(vg.vu_data(1,1023,0)==300&&vg.vu_data(1,1023,1)==101&&vg.vu_data(1,1023,2)==200&&vg.vu_data(1,1023,3)==4,"VU mask sources");
+    // Uploaded VU1 program: TOP, load, immediate multiply, branch, E delay-slot stores.
+    EeGraphicsControl vm;std::vector<std::uint8_t> prog(4+8*8+4);
+    put(prog,0,0x4a080000);
+    auto vp=[&](unsigned i,std::uint32_t lo,std::uint32_t up){put(prog,4+i*8,lo);put(prog,8+i*8,up);};
+    constexpr std::uint32_t vnop=0x2ff,lnop=0x8000033c;
+    vp(0,0x800106bc,vnop); // XTOP vi1
+    vp(1,(15u<<21)|(2u<<16)|(1u<<11),vnop); // LQ vf2,0(vi1)
+    vp(2,0x40000000,0x80000000u|(15u<<21)|(2u<<11)|(3u<<6)|30); // MULi vf3,vf2,2
+    vp(3,(0x20u<<25)|2,vnop); // B to pair 6
+    vp(4,(1u<<25)|(15u<<21)|(1u<<16)|(3u<<11)|1,vnop); // delay slot SQ
+    vp(5,0xffffffff,vnop); // must be skipped
+    vp(6,lnop,0x400002ff); // E
+    vp(7,(1u<<25)|(15u<<21)|(1u<<16)|(3u<<11)|2,vnop); // E delay slot SQ
+    put(prog,68,0x15000000);
+    std::vector<std::uint8_t> init(24);put(init,0,0x01000101);put(init,4,0x6c010000);for(unsigned k=0;k<4;++k)put(init,8+4*k,0x3f800000);
+    vm.stream(0x10005000,init.data(),init.size(),nullptr);vm.stream(0x10005000,prog.data(),prog.size(),nullptr);
+    require(vm.vu_data(1,1,0)==0x40000000&&vm.vu_data(1,2,3)==0x40000000,"VU1 micro branch and E delay slot");
+    // XGKICK forwards a real wrapped PACKED A+D packet to GS (FINISH).
+    EeVu1 vu;EeVu1::Data vd{};EeVu1::Micro mc{};EeGs vgs;
+    vd[1023]={0x8001,0x10000000,14,0};vd[0]={0,0,0x61,0};
+    mc[0]=(8u<<25)|(1u<<16)|1023;mc[1]=vnop;
+    mc[2]=0x80000000u|(1u<<11)|(27u<<6)|60;mc[3]=0x400002ff;
+    mc[4]=lnop;mc[5]=vnop;
+    require(vu.run(0,0,0,vd,mc,&vgs)==3&&(vgs.read(0x12001000)&2),"VU1 XGKICK FINISH");
     std::cout<<"EE memory and ELF loader checks passed\n";
 }
