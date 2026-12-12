@@ -97,7 +97,7 @@ int main(){
     for(unsigned j=0;j<4;++j)require(ipu.push(iq,16)==(j==3),"IPU table completion");
     require(ipu.quant(0,31)==15&&ipu.read(0x10002010)==0,"IPU quant table");
     require(!ipu.push(iq,16)&&!ipu.push(iq,16)&&ipu.write(0x10002000,0x60000000)&&ipu.vq(17)==1,"IPU VQ table");
-    rejected([&]{ipu.write(0x10002000,0x20000000);});
+    rejected([&]{ipu.write(0x10002000,0x10000000);});
     // FDEC peeks without consuming the returned bits, including cross-qword reads.
     EeIpu bits;std::uint8_t bv[16];for(unsigned j=0;j<16;++j)bv[j]=std::uint8_t(j+1);
     require(!bits.write(0x10002000,0x40000004)&&!bits.read(0x10002000),"FDEC waits");
@@ -115,6 +115,16 @@ int main(){
     std::uint8_t vi[16]={0x70};vlc.push(vi,16);vlc.write(0x10002010,0x01000000);
     require(vlc.write(0x10002000,0x34000000)&&vlc.read(0x10002000)==0x20011,"quantized intra macroblock");
     require(vlc.write(0x10002000,0x3c000000)&&vlc.read(0x10002000)==0x2ffff,"dual prime negative");
+    // DC-only MPEG2 intra macroblock: four Y size-0/EOB and two C size-0/EOB.
+    std::uint8_t mb[16]={0x94,0xa5,0x22,0x28}; // 10010 x4, 0010 x2, next 1
+    EeIpu block;require(!block.write(0x10002000,0x2c010000),"BDEC waits");
+    require(block.push(mb,16)&&block.can_pop(),"BDEC produces macroblock");
+    std::uint8_t qword[16];for(unsigned q=0;q<48;++q){block.pop(qword);for(unsigned k=0;k<16;k+=2)require(qword[k]==128&&!qword[k+1],"BDEC DC samples");}
+    require(!block.can_pop(),"BDEC output exhausted");
+    write32(0x10002000,0);write32(0x1000b010,0x80003ff0);write32(0x1000b020,48);write32(0x1000b000,0x100);
+    require(image.memory.read32(0x1000b020)==48&&(image.memory.read32(0x1000b000)&0x100),"IPU output waits");
+    image.memory.write(0x10007010,mb,16);write32(0x10002000,0x2c010000);
+    require(image.memory.read32(0x70003ff0)==0x00800080&&image.memory.read32(0x70000000)==0x00800080&&image.memory.read32(0x1000b020)==0&&!(image.memory.read32(0x1000b000)&0x100)&&(image.memory.read32(0x1000e010)&8),"IPU RAW16 DMA wraps");
     // A resumed REF tag drains a real RAM payload only while FIFO has room.
     for(unsigned j=0;j<10;++j)image.memory.write(0x6000+j*16,bv,16);
     write32(0x6100,0x70000000);write32(0x6104,0);

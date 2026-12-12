@@ -1,12 +1,14 @@
 #pragma once
 #include <array>
+#include "ee_mpeg.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 namespace al64 {
 // IPU input FIFO, bit reservoir and table/fixed-length commands.
-// Macroblock decoding and output are intentionally not implemented here.
+// MPEG-2 macroblock reconstruction and RAW16 output.
 class EeIpu {
     using U=std::uint32_t;using B=std::uint8_t;
     U ctrl_=0,bp_=0,threshold_=0,command_=0,result_=0;
@@ -52,9 +54,66 @@ class EeIpu {
         }
         return false;
     }
+    static constexpr Vlc dc_y_[]={{4,3,0},{0,2,1},{1,2,2},{5,3,3},{6,3,4},{14,4,5},{30,5,6},{62,6,7},{126,7,8},{254,8,9},{510,9,10},{511,9,11}};
+    static constexpr Vlc dc_c_[]={{0,2,0},{1,2,1},{2,2,2},{6,3,3},{14,4,4},{30,5,5},{62,6,6},{126,7,7},{254,8,8},{510,9,9},{1022,10,10},{1023,10,11}};
+    static constexpr Vlc cbp_[]={{7,3,60},{13,4,4},{12,4,8},{11,4,16},{10,4,32},{19,5,12},{18,5,48},{17,5,20},{16,5,40},{15,5,28},{14,5,44},{13,5,52},{12,5,56},{11,5,1},{10,5,61},{9,5,2},{8,5,62},{15,6,24},{14,6,36},{13,6,3},{12,6,63},{23,7,5},{22,7,9},{21,7,17},{20,7,33},{19,7,6},{18,7,10},{17,7,18},{16,7,34},{31,8,7},{30,8,11},{29,8,19},{28,8,35},{27,8,13},{26,8,49},{25,8,21},{24,8,41},{23,8,14},{22,8,50},{21,8,22},{20,8,42},{19,8,15},{18,8,51},{17,8,23},{16,8,43},{15,8,25},{14,8,37},{13,8,26},{12,8,38},{11,8,29},{10,8,45},{9,8,53},{8,8,57},{7,8,30},{6,8,46},{5,8,54},{4,8,58},{7,9,31},{6,9,47},{5,9,55},{4,9,59},{3,9,27},{2,9,39},{1,9,0}};
+    std::array<B,768> raw_{};unsigned outpos_=768;
+    std::array<int,64> coeff_{};std::array<int,3> dc_{{128,128,128}};
+    unsigned block_=0,position_=0,pattern_=0;bool macro_started_=false,block_started_=false;
+    template<class T,std::size_t N> const T* prefix(const T(&table)[N])const{
+        for(const auto& e:table){unsigned n;if constexpr(std::is_same_v<T,Vlc>)n=e.length;else n=e.len;if(available()>=n&&peek(n)==e.code)return &e;}return nullptr;
+    }
+    void store_block(){
+        int sum=0;for(int v:coeff_)sum+=v;if(!(sum&1))coeff_[63]^=1;
+        auto pixels=mpeg::idct(coeff_);bool field=command_&0x02000000;
+        for(unsigned y=0;y<8;++y)for(unsigned x=0;x<8;++x){
+            unsigned off=block_<4?((field?2*y+block_/2:y+8*(block_/2))*16+x+8*(block_%2)):256+64*(block_-4)+8*y+x;
+            int v=pixels[y*8+x];U bits=U(v)&65535;raw_[2*off]=B(bits);raw_[2*off+1]=B(bits>>8);
+        }
+        ++block_;block_started_=false;position_=0;coeff_.fill(0);
+    }
+    bool block_decode(){
+        bool intra=command_&0x08000000;unsigned precision=(ctrl_>>16)&3;
+        if(ctrl_&0x800000)throw std::out_of_range("IPU MPEG1 BDEC unsupported");
+        if(!macro_started_){unsigned skip=command_&63;if(available()<skip)return false;
+            if(outpos_!=raw_.size())throw std::out_of_range("IPU output not drained");
+            consume(skip);raw_.fill(0);block_=position_=0;block_started_=false;coeff_.fill(0);
+            if(command_&0x04000000)dc_.fill(128<<precision);
+            pattern_=intra?63:64;macro_started_=true;
+        }
+        if(pattern_==64){auto cbp=prefix(cbp_);if(!cbp){if(available()<9)return false;throw std::out_of_range("IPU invalid CBP");}consume(cbp->length);pattern_=cbp->value;}
+        ctrl_=(ctrl_&~0x3f00u)|(pattern_<<8);
+        while(block_<6){
+            if(!(pattern_&(32>>block_))){++block_;continue;}
+            if(!block_started_){
+                if(intra){auto d=block_<4?prefix(dc_y_):prefix(dc_c_);if(!d){if(available()<11)return false;throw std::out_of_range("IPU invalid DC code");}
+                    unsigned n=d->value;if(available()<d->length+n)return false;int diff=0;if(n){diff=int(peek(n,d->length));if(diff<(1<<(n-1)))diff-=((1<<n)-1);}
+                    consume(d->length+n);unsigned k=block_<4?0:block_-3;dc_[k]+=diff;coeff_[0]=std::clamp(dc_[k]*(8>>precision),-2048,2047);position_=1;
+                }
+                block_started_=true;
+            }
+            bool first=!intra&&position_==0;const mpeg::Ac* ac=nullptr;static constexpr mpeg::Ac first_ac{1,1,0,1};
+            if(first&&available()&&peek(1)==1)ac=&first_ac;
+            else{ac=intra&&(ctrl_&0x200000)?prefix(mpeg::b15):prefix(mpeg::b14);if(!ac)ac=prefix(mpeg::common);}
+            if(!ac){if(available()<16)return false;throw std::out_of_range("IPU invalid AC code at block "+std::to_string(block_));}
+            unsigned n=ac->len;int run=ac->run,level=ac->level;
+            if(run==-1){consume(n);store_block();continue;}
+            if(run==-2){if(available()<n+18)return false;run=peek(6,n);level=peek(12,n+6);if(level&2048)level-=4096;n+=18;if(!level||level==-2048)throw std::out_of_range("IPU invalid MPEG2 escape");}
+            else{if(available()<n+1)return false;if(peek(1,n))level=-level;++n;}
+            position_+=unsigned(run);if(position_>=64)throw std::out_of_range("IPU AC coefficient overflow");
+            unsigned index=(ctrl_&0x100000?mpeg::alt:mpeg::zig)[position_];auto it=std::find(mpeg::zig.begin(),mpeg::zig.end(),index);unsigned weight=quant_[intra?0:1][it-mpeg::zig.begin()];
+            int scale=(ctrl_&0x400000)?mpeg::nonlinear[(command_>>16)&31]:2*int((command_>>16)&31);
+            int mag=std::abs(level);int value=intra?mag*int(weight)*scale/16:(2*mag+1)*int(weight)*scale/32;
+            coeff_[index]=std::clamp(level<0?-value:value,-2048,2047);++position_;consume(n);
+        }
+        if(available()<8)return false;
+        if(peek(8)==0){unsigned align=(8-bp_%8)%8;if(available()<align+24)return false;consume(align);ctrl_|=peek(24)==1?0x8000:0x4000;}
+        outpos_=0;macro_started_=false;busy_=false;have_result_=false;return true;
+    }
     bool finish(){
         if(!busy_)return false;
         unsigned op=command_>>28,skip=command_&63;
+        if(op==2)return block_decode();
         if(op==3)return decode_vlc(skip);
         if(op==4){if(available()<skip+32)return false;consume(skip);result_=peek(32);have_result_=true;busy_=false;return true;}
         unsigned n=op==5?64:32;if(available()<skip+n*8)return false;
@@ -63,8 +122,10 @@ class EeIpu {
     }
 public:
     static bool handles(U a){return a==0x10002000||a==0x10002004||a==0x10002010||a==0x10002020||a==0x10002030||a==0x10002034;}
+    bool can_pop()const{return outpos_<raw_.size();}
+    void pop(B* dst){if(!can_pop())throw std::out_of_range("IPU output FIFO empty");std::copy_n(raw_.begin()+outpos_,16,dst);outpos_+=16;}
     bool can_push()const{return size_+16<=fifo_.size();}
-    U read(U a)const{switch(a){case 0x10002000:return have_result_?result_:available()>=32?peek(32):0;case 0x10002030:return available()>=32?peek(32):0;case 0x10002004:return busy_?0x80000000:0;case 0x10002034:return available()<32?0x80000000:0;case 0x10002010:return ctrl_|(size_/16)|(busy_?0x80000000:0);case 0x10002020:return bp_|((size_/16)<<8);default:throw std::out_of_range("IPU read");}}
+    U read(U a)const{switch(a){case 0x10002000:return have_result_?result_:available()>=32?peek(32):0;case 0x10002030:return available()>=32?peek(32):0;case 0x10002004:return busy_?0x80000000:0;case 0x10002034:return available()<32?0x80000000:0;case 0x10002010:return ctrl_|(size_/16)|(std::min(8u,unsigned(raw_.size()-outpos_)/16)<<4)|(busy_?0x80000000:0);case 0x10002020:return bp_|((size_/16)<<8);default:throw std::out_of_range("IPU read");}}
     bool push(const B* src,unsigned n){if(n!=16||!can_push())throw std::out_of_range("IPU FIFO capacity");std::copy_n(src,n,fifo_.begin()+size_);size_+=n;return finish();}
     bool write(U a,U v){
         if(a==0x10002010){if(v&0x40000000){bool interrupted=busy_;*this={};return interrupted;}ctrl_=(ctrl_&0xc000)|(v&0x07f30000);return false;}
@@ -72,7 +133,7 @@ public:
             ctrl_&=~0xc000u;
             if((v>>28)==0&&!(v&0x0fffff80)){size_=0;bp_=v&127;have_result_=false;return true;}
             if((v>>28)==9&&!(v&0x0e00fe00)){threshold_=v&0x01ff01ff;return true;}
-            if((v&~0x0c00003fu)==0x30000000u||(v&~63u)==0x40000000u||(v&~63u)==0x50000000u||(v&~63u)==0x58000000u||v==0x60000000u){command_=v;busy_=true;return finish();}
+            if((v&~0x0e1f003fu)==0x20000000u||(v&~0x0c00003fu)==0x30000000u||(v&~63u)==0x40000000u||(v&~63u)==0x50000000u||(v&~63u)==0x58000000u||v==0x60000000u){command_=v;busy_=true;return finish();}
         }
         throw std::out_of_range("active IPU command unsupported: "+std::to_string(v));
     }

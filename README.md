@@ -224,3 +224,7 @@ Implemented channel 4 normal/source-chain/resumed REF transfers, bounded input F
 ### MPEG VLC commands
 
 The original ISO passed the prior channel 4 CHCR write and reached VDEC 0x30000000 at EE PC 0x106374, iteration 3,987,454,742. Implemented MPEG H.262 macroblock address increment, I/P/B types, signed motion code and dual-prime VLC commands, including encoded bit lengths, input starvation and invalid prefix indication. All 15 CTest and five Python checks passed locally. Original-disc continuation and BDEC/IDEC/CSC output are not yet verified. Reference: ITU-T H.262 Annex B and PS2tek register documentation. No third-party code or game assets imported.
+
+### Initial MPEG-2 BDEC and IPU output DMA
+
+The original ISO passed VDEC and reached channel 3 CHCR 0x100, EE PC 0x107b2c, iteration 3,987,455,132, with 48 quadwords requested. Channel 3 now waits for actual decoded data and supports normal RAM and wrapping SPR destinations. Initial MPEG-2 BDEC uses standard H.262 VLC, quantization, scan orders, mismatch control, numerical IDCT and RAW16 planar output. A local synthetic intra DC macroblock test verifies all 384 samples and 48-quadword DMA including wrap. Exact hardware rounding, stream coverage and real movie output remain to be validated. MPEG1, IDEC, CSC and PACK remain unsupported. No game assets or external implementation source included. No gameplay or device claim.
