@@ -22,7 +22,7 @@ int main(int argc,char**argv){
             if(s.stop==al64::Stop::syscall){
                 const auto id=cpu.gpr[3].lo;
                 const auto k=al64::handle_syscall(kernel,cpu,image.memory);
-                std::cout<<"syscall=0x"<<std::hex<<id<<" pc=0x"<<s.pc<<" result="<<static_cast<int>(k)<<" v0=0x"<<cpu.gpr[2].lo<<std::dec<<" steps="<<n<<"\n";
+                std::cout<<"syscall=0x"<<std::hex<<id<<" ("<<al64::syscall_name(static_cast<std::uint32_t>(id))<<") pc=0x"<<s.pc<<" result="<<static_cast<int>(k)<<" v0=0x"<<cpu.gpr[2].lo<<std::dec<<" steps="<<n<<"\n";
                 if(k==al64::KernelResult::handled)continue;
             }
             if(s.stop!=al64::Stop::none){

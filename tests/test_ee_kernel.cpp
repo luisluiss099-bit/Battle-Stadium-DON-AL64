@@ -1,6 +1,7 @@
 #include "ee_kernel.hpp"
 #include <stdexcept>
 #include <iostream>
+#include <string>
 using namespace al64;
 void check(bool b){if(!b)throw std::runtime_error("kernel test failed");}
 void word(EeMemory&m,std::uint32_t a,std::uint32_t w){
@@ -37,5 +38,32 @@ int main(){
     c.gpr[3].lo=0x3d;c.gpr[4].lo=0x6000;c.gpr[5].lo=0xffff;
     check(handle_syscall(explicit_k,c,m)==KernelResult::invalid&&!explicit_k.heap_ready);
     c.gpr[5].lo=0x1000;check(handle_syscall(explicit_k,c,m)==KernelResult::handled&&explicit_k.heap_end==0x7000);
+    // Single-thread semaphores and dormant thread descriptors.
+    auto call=[&](std::uint32_t id,std::uint32_t a=0,std::uint32_t b=0){
+        word(m,c.pc,12);c.gpr[3].lo=id;c.gpr[4].lo=a;c.gpr[5].lo=b;
+        return handle_syscall(explicit_k,c,m);
+    };
+    check(call(0x2f)==KernelResult::handled&&c.gpr[2].lo==1);
+    check(call(0x29,0,32)==KernelResult::handled&&explicit_k.main_priority==32);
+    word(m,0x2004,1);word(m,0x2008,1);
+    check(call(0x40,0x2000)==KernelResult::handled);
+    const auto sem=std::uint32_t(c.gpr[2].lo);
+    check(sem!=0&&call(0x44,sem)==KernelResult::handled&&explicit_k.semas[sem].count==0);
+    auto prev=c.pc;check(call(0x44,sem)==KernelResult::would_block&&c.pc==prev);
+    check(call(0x45,sem)==KernelResult::handled&&c.gpr[2].lo==~0ULL);
+    check(call(0x42,sem)==KernelResult::handled&&explicit_k.semas[sem].count==1);
+    check(call(0x42,sem)==KernelResult::invalid&&explicit_k.semas[sem].count==1);
+    check(call(0x41,sem)==KernelResult::handled&&!explicit_k.semas[sem].used);
+    check(call(0x45,sem)==KernelResult::invalid);
+    word(m,0x2104,0x1100);word(m,0x2108,0x12000);word(m,0x210c,0x1000);
+    word(m,0x2110,0x4000);word(m,0x2114,32);
+    check(call(0x20,0x2100)==KernelResult::handled);
+    auto thread=std::uint32_t(c.gpr[2].lo);
+    check(thread>=2&&explicit_k.threads[thread].used);
+    check(call(0x20,0x2100)==KernelResult::invalid); // overlapping stack
+    prev=c.pc;check(call(0x22,thread)==KernelResult::unsupported&&c.pc==prev);
+    check(call(0x21,thread)==KernelResult::handled&&!explicit_k.threads[thread].used);
+    prev=c.pc;check(call(0x77)==KernelResult::unsupported&&c.pc==prev);
+    check(std::string(syscall_name(0x77))=="SifSetDma");
     std::cout<<"Kernel diagnostic tests passed\n";
 }

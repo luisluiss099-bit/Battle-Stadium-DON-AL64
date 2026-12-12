@@ -6,6 +6,19 @@ constexpr U32 auto_address=0xffffffffu;
 constexpr U32 ram_end=static_cast<U32>(ee_ram_size);
 bool in_ram(U32 a,U32 n){return U64(a)+n<=ram_end;}
 }
+const char* syscall_name(std::uint32_t id){
+    switch(id){
+    case 0x20:return "CreateThread";case 0x21:return "DeleteThread";case 0x22:return "StartThread";
+    case 0x29:return "ChangeThreadPriority";case 0x2f:return "GetThreadId";
+    case 0x3c:return "SetupThread";case 0x3d:return "SetupHeap";
+    case 0x40:return "CreateSema";case 0x41:return "DeleteSema";case 0x42:return "SignalSema";
+    case 0x44:return "WaitSema";case 0x45:return "PollSema";
+    case 0x64:return "FlushCache";case 0x74:return "SetSyscall";
+    case 0x76:return "SifDmaStat";case 0x77:return "SifSetDma";case 0x78:return "SifSetDChain";
+    case 0x79:return "SifSetReg";case 0x7a:return "SifGetReg";case 0x7f:return "GetMemorySize";
+    default:return "unknown";
+    }
+}
 KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     // A call in a delay slot needs exception/BD semantics that are not modelled.
     if(c.delay)return KernelResult::unsupported;
@@ -42,10 +55,64 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         k.heap_begin=a;k.heap_end=U32(end);k.heap_ready=true;result=k.heap_end;
         break;
     }
+    case 0x2f:
+        if(!k.thread_ready)return KernelResult::invalid;
+        result=1;break; // diagnostic main thread ID
+    case 0x29:
+        if(!k.thread_ready||b<1||b>127||(a!=0&&a!=1))return KernelResult::unsupported;
+        k.main_priority=b;result=1;break;
+    case 0x20:{
+        if(!k.thread_ready)return KernelResult::invalid;
+        if(!a||(a&3)||!in_ram(a,36))return KernelResult::invalid;
+        const U32 entry=m.read32(a+4),stack=m.read32(a+8),size=m.read32(a+12),
+                  gp=m.read32(a+16),priority=m.read32(a+20),attr=m.read32(a+28);
+        if(attr)return KernelResult::unsupported;
+        if(!entry||(entry&3)||!in_ram(entry,4)||!size||(stack&15)||(size&15)||
+           !in_ram(stack,size)||stack<k.image_end||!in_ram(gp,1)||priority<1||priority>127)
+            return KernelResult::invalid;
+        if(U64(stack)<k.stack_pointer&&U64(stack)+size>k.stack_low)return KernelResult::invalid;
+        for(const auto& th:k.threads)
+            if(th.used&&U64(stack)<U64(th.stack)+th.size&&U64(th.stack)<U64(stack)+size)
+                return KernelResult::invalid;
+        for(U32 i=2;i<k.threads.size();++i)if(!k.threads[i].used){
+            k.threads[i]={true,entry,stack,size,gp,priority};result=i;break;
+        }
+        if(!result)return KernelResult::unsupported;
+        break;
+    }
+    case 0x21:
+        if(a<2||a>=k.threads.size()||!k.threads[a].used)return KernelResult::invalid;
+        k.threads[a]={};result=a;break;
+    case 0x22:
+        // Starting a thread requires a context switch; never mark it running yet.
+        return KernelResult::unsupported;
+    case 0x40:{
+        if(!k.thread_ready||!a||(a&3)||!in_ram(a,24))return KernelResult::invalid;
+        const U32 maximum=m.read32(a+4),initial=m.read32(a+8);
+        if(m.read32(a+16))return KernelResult::unsupported;
+        if(!maximum||maximum>0x7fffffffu||initial>maximum)return KernelResult::invalid;
+        for(U32 i=1;i<k.semas.size();++i)if(!k.semas[i].used){
+            k.semas[i]={true,initial,maximum};result=i;break;
+        }
+        if(!result)return KernelResult::unsupported;
+        break;
+    }
+    case 0x41:case 0x42:case 0x44:case 0x45:{
+        if(!a||a>=k.semas.size()||!k.semas[a].used)return KernelResult::invalid;
+        auto& s=k.semas[a];result=a;
+        if(id==0x41)s={};
+        else if(id==0x42){
+            if(s.count==s.maximum)return KernelResult::invalid;
+            ++s.count;
+        }else if(s.count){--s.count;}
+        else if(id==0x44){return KernelResult::would_block;}
+        else {result=0xffffffffu;}
+        break;
+    }
     case 0x7f:result=ram_end;break;
     default:return KernelResult::unsupported;
     }
-    c.gpr[2].lo=result;
+    c.gpr[2].lo=std::uint64_t(result)|((result&0x80000000u)?0xffffffff00000000ULL:0);
     c.pc+=4;
     return KernelResult::handled;
 }
