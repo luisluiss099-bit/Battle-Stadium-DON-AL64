@@ -61,6 +61,14 @@ int main(){
     c.lo1=0;c.hi1=0;word(m,0x2328,0x70662021);
     check(step(c,m).stop==Stop::none&&c.lo1==~1ULL&&c.hi1==1&&c.hi==~0ULL);
     word(m,0x232c,0x70660020);check(step(c,m).stop==Stop::none&&c.lo1==0xfffffffffffffffcULL&&c.hi1==1&&c.gpr[0].lo==0);
+    // PEXEW and PPACW, used for constructing post-movie vector packets.
+    c.pc=0x2330;c.gpr[2]={0x2222222211111111ULL,0x4444444433333333ULL};
+    word(m,0x2330,0x70021789);check(step(c,m).stop==Stop::none&&c.gpr[2].lo==0x2222222233333333ULL&&c.gpr[2].hi==0x4444444411111111ULL);
+    c.gpr[3]={0x6666666655555555ULL,0x8888888877777777ULL};word(m,0x2334,0x704314c8);
+    check(step(c,m).stop==Stop::none&&c.gpr[2].lo==0x7777777755555555ULL&&c.gpr[2].hi==0x1111111133333333ULL);
+    c.gpr[8]={0x0004000300020001ULL,0x0008000700060005ULL};c.gpr[9]={0x000c000b000a0009ULL,0x0010000f000e000dULL};
+    word(m,0x2338,(28u<<26)|(9u<<21)|(8u<<16)|(8u<<11)|(23u<<6)|8u);
+    check(step(c,m).stop==Stop::none&&c.gpr[8].lo==0x0007000500030001ULL&&c.gpr[8].hi==0x000f000d000b0009ULL);
     c.pc=0x1028;
     word(m,0x1028,(3u<<26)|(0x1100u>>2));word(m,0x102c,0);
     check(step(c,m).stop==Stop::none&&c.gpr[31].lo==0x1030&&c.delay);

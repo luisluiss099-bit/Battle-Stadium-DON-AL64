@@ -301,8 +301,12 @@ StepResult step(EeCpu& c,EeMemory& m){
                 const U64 words[]={b,c.gpr[rt].hi,a,c.gpr[rs].hi};unsigned n=c.sa_bits&127,k=n/64,r=n%64;
                 auto funnel=[&](unsigned i){return r?(words[i]>>r)|(words[i+1]<<(64-r)):words[i];};
                 if(rd)c.gpr[rd]={funnel(k),funnel(k+1)};
-            }else if(fn==8&&sa==27){
-                auto pack=[](U64 lo,U64 hi){U64 z=0;for(unsigned i=0;i<4;++i){z|=((lo>>(16*i))&255)<<(8*i);z|=((hi>>(16*i))&255)<<(32+8*i);}return z;};
+            }else if(fn==9&&sa==30&&!rs){ // PEXEW: exchange words 0 and 2.
+                const U64 h=c.gpr[rt].hi,mask=0xffffffff00000000ULL;
+                if(rd)c.gpr[rd]={(b&mask)|U32(h),(h&mask)|U32(b)};
+            }else if(fn==8&&(sa==19||sa==23||sa==27)){
+                const unsigned width=sa==19?32:sa==23?16:8;const U64 mask=(1ULL<<width)-1;
+                auto pack=[&](U64 lo,U64 hi){U64 z=0;for(unsigned i=0;i<64/(2*width);++i){z|=((lo>>(2*width*i))&mask)<<(width*i);z|=((hi>>(2*width*i))&mask)<<(32+width*i);}return z;};
                 const auto lo=pack(b,c.gpr[rt].hi),hi=pack(a,c.gpr[rs].hi);if(rd)c.gpr[rd]={lo,hi};
             }else if(fn==9&&(sa==0x12||sa==0x13)){
                 const auto h=sa==0x12?c.gpr[rs].hi&c.gpr[rt].hi:c.gpr[rs].hi^c.gpr[rt].hi;

@@ -13,9 +13,14 @@ inline Scanout capture_scanout(const EeGs& gs){
     auto fb=gs.read(0x12000070+c*0x20),d=gs.read(0x12000080+c*0x20);
     unsigned base=fb&511,bw=(fb>>9)&63,fmt=(fb>>15)&31,x=(fb>>32)&2047,y=(fb>>43)&2047;
     unsigned w=(((d>>32)&4095)+1)/(((d>>23)&15)+1),h=(((d>>44)&2047)+1)/(((d>>27)&3)+1);
-    if(!bw||fmt>1||!w||!h||w>1024||h>1024||x+w>2048||y+h>2048)return {};
+    // Interlaced frame mode reads a half-height framebuffer. Bob presentation
+    // repeats each source row, rather than reading into an adjacent buffer.
+    // Field history/weaving and dual-circuit blending are not modeled here.
+    const bool half=(gs.read(0x12000020)&3)==3;
+    unsigned source_height=half?(h+1)/2:h;
+    if(!bw||fmt>1||!w||!h||w>1024||h>1024||x+w>2048||y+source_height>2048)return {};
     Scanout f;f.width=w;f.height=h;f.argb.resize(std::size_t(w)*h);
-    for(unsigned j=0;j<h;++j)for(unsigned i=0;i<w;++i){auto p=gs.framebuffer_pixel(base,bw,x+i,y+j);f.argb[std::size_t(j)*w+i]=0xff000000u|((p&255)<<16)|(p&0xff00)|((p>>16)&255);}
+    for(unsigned j=0;j<h;++j)for(unsigned i=0;i<w;++i){auto p=gs.framebuffer_pixel(base,bw,x+i,y+(half?j/2:j));f.argb[std::size_t(j)*w+i]=0xff000000u|((p&255)<<16)|(p&0xff00)|((p>>16)&255);}
     return f;
 }
 class GameSession {
