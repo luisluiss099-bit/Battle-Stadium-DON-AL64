@@ -149,6 +149,10 @@ StepResult step(EeCpu& c,EeMemory& m){
                     const double v=std::trunc(double(as_float(x)));
                     if(v<-2147483648.0||v>=2147483648.0)return stop(Stop::unsupported);
                     c.fpr[sa]=U32(static_cast<std::int64_t>(v));
+                }else if(fn==4&&!rd){
+                    if(!normal_or_zero(y)||(y&0x80000000u&&y!=0x80000000u))return stop(Stop::unsupported);
+                    double z=std::sqrt(double(as_float(y&0x7fffffffu)));float f=static_cast<float>(z);
+                    if(double(f)>z)f=std::nextafter(f,0.0f);c.fpr[sa]=bits(f);
                 }else if(fn<=3){
                     if(!arithmetic(x,y,fn,result))return stop(Stop::unsupported);
                     c.fpr[sa]=result;

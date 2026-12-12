@@ -134,3 +134,7 @@ Local original ISO passes timrman:4/20/22/23 and executes the actual timer callb
 ### Clocked SPU2 DMA checkpoint
 
 The original sound driver enabled DMA interrupts before registering its handler. Preserve that enable state and GP, deliver pending IRQs even with no runnable thread, expose DMA busy/completed STATX, and consume planar AutoDMA buffers at an approximate 48 kHz. Added R3000A DIV/DIVU and regression fixtures for queued PCM and callback delivery. The original ISO now completes DMA callbacks that formerly stalled; a 150,000,000-iteration local run reached the limit with 23,440 mixed frames, all silent, still recurring VSYNC/RPC. Synthetic PCM output is nonzero; no audible game output or Android gameplay verified. All 14 CTest and 5 Python suites passed locally. Reference: https://ps2dev.github.io/ps2sdk/spu2_8c_source.html .
+
+### IPU initialization checkpoint
+
+Original-disc tracing confirms sound driver completion status now returns 1 and subsequent bank DMA requests advance through different addresses. Execution reached SQRT.S at 248,441,054 runtime iterations. Implemented the bounded nonnegative finite EE SQRT.S subset (operand FT, approximate truncation), with positive and rejected-negative tests. Next original-disc stop: 248,494,297 iterations at EE PC 0x10bc58, writing 0x40000000 to IPU_CTRL (0x10002010). Mixed 40,293 silent frames; no gameplay or audible output verified. 14 CTest suites passed. Reference: https://psi-rockin.github.io/ps2tek/ .
