@@ -1,0 +1,18 @@
+# Local original game files and generated outputs
+*.iso
+*.ISO
+*.7z
+*.elf
+SLPS_*
+*.afs
+*.AFS
+*.img
+local/
+entry.cpp
+*.o
+*.so
+*.apk
+build/
+__pycache__/
+.gradle/
+.cxx/
