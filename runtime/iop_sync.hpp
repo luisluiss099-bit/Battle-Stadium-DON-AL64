@@ -101,7 +101,7 @@ public:
         require(tid>1&&tid<threads.size()&&threads[tid].state==State::rpc);
         auto& t=threads[tid];t.cpu.pc=entry;t.cpu.delay=false;t.cpu.load_reg=0;t.cpu.r[4]=fno;t.cpu.r[5]=buffer;t.cpu.r[6]=length;t.cpu.r[31]=return_address;ready(t);
     }
-    void finish(){threads[current].state=State::finished;}
+    void finish(){auto& t=threads[current];t.state=current==1?State::finished:State::dormant;t.wakeup=0;t.deadline=0;}
     bool schedule(bool allow_preempt=true){
         U next=0;for(U i=1;i<threads.size();++i){auto& t=threads[i];if(t.state==State::ready&&(!next||t.priority<threads[next].priority||(t.priority==threads[next].priority&&t.ticket<threads[next].ticket)))next=i;}
         auto& cur=threads[current];if(cur.state==State::running){if(!allow_preempt||!next||threads[next].priority>=cur.priority)return true;ready(cur);}

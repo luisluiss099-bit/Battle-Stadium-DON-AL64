@@ -30,5 +30,9 @@ int main(){
     r=poll({1,0x43,0,0,0,0,0,0,0});check(r[1]==0xf3);
     pad.set_pad(true,0x2000,{10,20,30,40});r=poll({1,0x42,0,0,0,0,0,0,0});check(r==std::vector<std::uint8_t>({255,0x73,0x5a,255,0xdf,10,20,30,40}));
     r=poll({0x81,0x42,0,0,0});check(r[1]==255&&pad.read(0x1f80826c,4)==0x1d100);
+    IopSio2 mixed;mixed.set_pad(true,0x2000);
+    for(unsigned port=0;port<2;++port){mixed.write(0x1f808200+4*port,(5u<<8)|(5u<<18)|0x40|port,4);for(auto b:{1,0x42,0,0,0})mixed.write(0x1f808260,b,1);}
+    mixed.write(0x1f808268,0x201,4);check(mixed.read(0x1f80826c,4)==0x2d200);
+    for(auto b:{255,0x41,0x5a,255,0xdf,255,255,255,255,255})check(mixed.read(0x1f808264,1)==unsigned(b));
     std::cout<<"SIO2 disconnected PIO, IRQ and bounds passed\n";
 }

@@ -44,7 +44,7 @@ class IopSio2 {
         return true;
     }
     void start(){
-        std::size_t pos=0,dp=0;std::vector<B> out,dout;bool any=false,all_connected=true;
+        std::size_t pos=0,dp=0;std::vector<B> out,dout;bool any=false;U pad_ports=0,missing_ports=0;bool pad_transfer=false,any_connected=false;
         for(U cmd:queue_){
             if(!cmd)break;
             const U tx=(cmd>>8)&511,rx=(cmd>>18)&511;
@@ -52,13 +52,15 @@ class IopSio2 {
             const B* input=nullptr;
             if(cmd&0x10){if(!tx_block_||tx>tx_block_||dp+tx_block_>dma_tx_.size())throw std::out_of_range("SIO2 TX DMA bounds");input=dma_tx_.data()+dp;dp+=tx_block_;}
             else {if(pos+tx>tx_.size())throw std::out_of_range("SIO2 PIO TX bounds");input=tx_.data()+pos;pos+=tx;}
-            std::vector<B> response(rx,0xff);bool present=pad_reply(cmd,input,tx,response,rx);if(!present)std::fill(response.begin(),response.end(),0xff);all_connected&=present;
+            std::vector<B> response(rx,0xff);bool present=pad_reply(cmd,input,tx,response,rx);if(!present)std::fill(response.begin(),response.end(),0xff);any_connected|=present;
+            if(input[0]==1&&(cmd&3)<2){pad_transfer=true;pad_ports|=1u<<(cmd&1);if(!present)missing_ports|=1u<<(cmd&1);}
             if(cmd&0x20){if(!rx_block_||rx>rx_block_||dout.size()+rx_block_>rx_block_*rx_count_)throw std::out_of_range("SIO2 RX DMA bounds");dout.insert(dout.end(),response.begin(),response.end());dout.insert(dout.end(),rx_block_-rx,0xff);}
             else {if(out.size()+rx>4096)throw std::out_of_range("SIO2 PIO RX bounds");out.insert(out.end(),response.begin(),response.end());}
             any=true;
         }
         if(!any||pos!=tx_.size()||dp!=dma_tx_.size()||dout.size()!=rx_block_*rx_count_)throw std::out_of_range("SIO2 queue mismatch");
-        rx_=std::move(out);dma_rx_=std::move(dout);tx_.clear();dma_tx_.clear();tx_block_=rx_block_=rx_count_=0;read_pos_=0;stat_=all_connected?0x1100:0x1d100;istat_|=3;
+        rx_=std::move(out);dma_rx_=std::move(dout);tx_.clear();dma_tx_.clear();tx_block_=rx_block_=rx_count_=0;read_pos_=0;// PADMAN checks each physical port separately in a combined poll.
+        stat_=pad_transfer?(0x1000u|(pad_ports==3?0x200u:0x100u)|(missing_ports?0xc000u:0u)|(missing_ports<<16)):(any_connected?0x1100u:0x1d100u);istat_|=3;
     }
 public:
     void set_pad(bool connected,std::uint16_t buttons=0,std::array<B,4> sticks={128,128,128,128}){if(connected_!=connected){config_=analog_=false;motors_.fill(255);}connected_=connected;buttons_=buttons;sticks_=sticks;}

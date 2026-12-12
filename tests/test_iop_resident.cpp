@@ -166,6 +166,9 @@ int main(){
     am.tick_timers(1024);check(am.alarm_pending());x=am.run(ram);check(x.stop==IopStartResult::Stop::returned&&ram[0x57188]==1);
     am.tick_timers(256);check(am.alarm_pending());x=am.run(ram);check(x.stop==IopStartResult::Stop::returned&&ram[0x57188]==2);
     am.tick_timers(4096);check(!am.alarm_pending());
+    IopSync restart(0x1c0000,0x1f0000,0x20000,0);auto worker=restart.create_thread(0x02000000,0x21000,0x400,10,0x22000);
+    restart.start_thread(worker,1);check(restart.schedule()&&restart.current==worker);restart.cpu().r[16]=123;restart.finish();check(restart.schedule()&&restart.current==1);
+    restart.start_thread(worker,2);check(restart.schedule()&&restart.current==worker&&restart.cpu().r[4]==2&&restart.cpu().r[16]==0&&restart.cpu().r[28]==0x22000);
     // Enable DMA IRQ before registering the callback, then queue two transfers.
     // The second waits for the PCM consumer to release both physical buffers.
     IopMachine ad;IopImage ai;ai.base=ai.entry=0x52000;ai.name="adma";ai.bytes.resize(0x2000);
