@@ -16,7 +16,7 @@ int main(int argc,char**argv){
         f.seekg(0);std::vector<std::uint8_t> b(static_cast<std::size_t>(size));
         if(!f.read(reinterpret_cast<char*>(b.data()),size))throw std::runtime_error("cannot read ELF");
         auto image=al64::load_elf(b);al64::EeCpu cpu;cpu.pc=image.entry;
-        al64::EeKernel kernel(image.image_end);
+        al64::EeKernel kernel(image.image_end,image.writable_bss);
         for(unsigned long n=0;n<count;++n){
             auto s=al64::kernel_step(kernel,cpu,image.memory);
             if(s.stop==al64::Stop::syscall){
@@ -33,6 +33,10 @@ int main(int argc,char**argv){
                     std::cout<<"syscall=0x"<<cpu.gpr[3].lo;
                     for(unsigned reg=4;reg<=8;++reg)std::cout<<" arg"<<reg-4<<"=0x"<<cpu.gpr[reg].lo;
                     std::cout<<"\n";
+                    if(static_cast<std::uint32_t>(cpu.gpr[3].lo)==0x20){
+                        const auto a=static_cast<std::uint32_t>(cpu.gpr[4].lo);
+                        try{for(unsigned j=0;j<9;++j)std::cout<<"thread["<<j<<"]=0x"<<image.memory.read32(a+j*4)<<" ";std::cout<<"\n";}catch(const std::exception&){}
+                    }
                 }
                 return 1;
             }

@@ -74,6 +74,9 @@ StepResult step(EeCpu& c,EeMemory& m){
             case 0x2b: if(sa)return stop(Stop::unsupported);put(rd,a<b);break;
             case 0x2d: if(sa)return stop(Stop::unsupported);put(rd,a+b);break;
             case 0x2f: if(sa)return stop(Stop::unsupported);put(rd,a-b);break;
+            case 0x14:if(sa)return stop(Stop::unsupported);put(rd,b<<(a&63));break;
+            case 0x16:if(sa)return stop(Stop::unsupported);put(rd,b>>(a&63));break;
+            case 0x17:{if(sa)return stop(Stop::unsupported);unsigned sh=a&63;put(rd,(b>>sh)|((b>>63)&&sh?(~0ULL<<(64-sh)):0));break;}
             case 0x38:case 0x3c:if(rs)return stop(Stop::unsupported);put(rd,b<<(sa+(fn==0x3c?32:0)));break;
             case 0x3a:case 0x3e:if(rs)return stop(Stop::unsupported);put(rd,b>>(sa+(fn==0x3e?32:0)));break;
             case 0x3b:case 0x3f:{

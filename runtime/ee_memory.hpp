@@ -51,11 +51,13 @@ public:
               (std::uint32_t(ram_[addr+3]) << 24);
     }
 };
+struct RamRange {std::uint32_t begin,end;};
 struct LoadedElf {
     EeMemory memory;
     std::uint32_t entry;
     std::size_t segments;
     std::uint32_t image_end=0;
+    std::vector<RamRange> writable_bss{};
 };
 LoadedElf load_elf(const std::vector<std::uint8_t>& file);
 }

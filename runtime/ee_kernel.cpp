@@ -150,7 +150,7 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         if(!k.thread_ready)return KernelResult::invalid;
         result=k.current;break;
     case 0x29:
-        if(!k.thread_ready||b<1||b>127)return KernelResult::invalid;
+        if(!k.thread_ready||b>127)return KernelResult::invalid;
         {const U32 tid=a?a:k.current;
         if(!tid||tid>=k.threads.size()||!k.threads[tid].used)return KernelResult::invalid;
         k.threads[tid].priority=b;if(tid==1)k.main_priority=b;result=tid;}
@@ -165,8 +165,12 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
                   gp=m.read32(a+16),priority=m.read32(a+20),attr=m.read32(a+28);
         if(attr)return KernelResult::unsupported;
         if(!entry||(entry&3)||!in_ram(entry,4)||!size||(stack&15)||(size&15)||
-           !in_ram(stack,size)||stack<k.image_end||!in_ram(gp,1)||priority<1||priority>127)
+           !in_ram(stack,size)||!in_ram(gp,1)||priority>127)
             return KernelResult::invalid;
+        bool stack_allowed=stack>=k.image_end;
+        for(const auto& region:k.writable_bss)
+            if(stack>=region.begin&&U64(stack)+size<=region.end)stack_allowed=true;
+        if(!stack_allowed)return KernelResult::invalid;
         if(U64(stack)<k.stack_pointer&&U64(stack)+size>k.stack_low)return KernelResult::invalid;
         for(const auto& th:k.threads)
             if(th.used&&U64(stack)<U64(th.stack)+th.size&&U64(th.stack)<U64(stack)+size)

@@ -46,5 +46,7 @@ int main(){
     require(image.memory.read32(0x10001810)==3,"Timer 3 disabled configuration");
     bytes[0]=0x84;rejected([&]{image.memory.write(0x10001810,bytes,4);});
     require(image.memory.read32(0x10001800)==0,"Timer 3 count reset");
+    auto writable=fixture();put(writable,76,7);auto wi=load_elf(writable);
+    require(wi.writable_bss.size()==1&&wi.writable_bss[0].begin==0x1004&&wi.writable_bss[0].end==0x1010,"writable BSS range");
     std::cout<<"EE memory and ELF loader checks passed\n";
 }

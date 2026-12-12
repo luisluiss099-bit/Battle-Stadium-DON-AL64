@@ -92,5 +92,10 @@ int main(){
     check(step(c,m).stop==Stop::none&&c.gpr[4].lo==c.gpr[3].lo&&c.gpr[4].hi==c.gpr[3].lo);
     check(step(c,m).stop==Stop::none);
     check(step(c,m).stop==Stop::none&&c.gpr[5].lo==c.gpr[4].lo&&c.gpr[5].hi==c.gpr[4].hi);
+    c.pc=0x2060;c.delay=false;c.gpr[1].lo=68;c.gpr[2].lo=0x8000000000000000ULL;
+    word(m,0x2060,r(1,2,3,0x16));word(m,0x2064,r(1,2,4,0x17));word(m,0x2068,r(1,3,5,0x14));
+    check(step(c,m).stop==Stop::none&&c.gpr[3].lo==0x0800000000000000ULL);
+    check(step(c,m).stop==Stop::none&&c.gpr[4].lo==0xf800000000000000ULL);
+    check(step(c,m).stop==Stop::none&&c.gpr[5].lo==c.gpr[2].lo);
     std::cout<<"EE CPU checks passed\n";
 }

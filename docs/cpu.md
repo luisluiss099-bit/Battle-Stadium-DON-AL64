@@ -58,3 +58,7 @@ REGIMM BLTZ/BGEZ/BLTZL/BGEZL and delay-slot tests. Host probe is exported as a C
 ## v0.0.14
 
 EE timers count one modeled bus clock per two reference instructions, clock divisors 1/16/256, count/compare/overflow and write-one-to-clear flags. INTC pending/mask, single handler per cause, basic CP0 status/EPC and ERET. Callback saves/restores reference CPU context; dispatch only outside delay slots and guest syscall handlers. This HLE path is not BIOS accurate and stops at nested syscalls, unhandled IRQs and gated/HBLANK timer modes. Documentation reference: https://psi-rockin.github.io/ps2tek/ (EE Timers, COP0, INTC and syscall ABI). No real-time performance claim.
+
+## v0.0.15
+
+Static stacks wholly inside writable BSS now accepted; all thread and main stack overlaps still rejected. Priority 0 accepted in the diagnostic scheduler for SDK internal startup threads. DSLLV/DSRLV/DSRAV and synthetic tests. ABI reference: https://ps2dev.github.io/ps2sdk/kernel_8h.html .

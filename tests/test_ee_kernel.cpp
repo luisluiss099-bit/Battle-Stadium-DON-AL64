@@ -82,5 +82,14 @@ int main(){
     for(unsigned i=0;i<4;++i)check(kernel_step(explicit_k,c,m).stop==Stop::none);
     check(c.pc==prev+4&&c.gpr[2].lo==7);
     check(call(0x64,0)==KernelResult::handled&&call(0x64,2)==KernelResult::handled);
+    EeKernel bss_kernel(0x9000,{{0x7000,0x9000}});EeCpu q;q.pc=0x1500;
+    word(m,0x1500,12);q.gpr[3].lo=0x3c;q.gpr[4].lo=0x4000;q.gpr[5].lo=0x18000;
+    q.gpr[6].lo=0x1000;q.gpr[8].lo=0x1100;
+    check(handle_syscall(bss_kernel,q,m)==KernelResult::handled);
+    word(m,0x2204,0x1100);word(m,0x2208,0x7400);word(m,0x220c,0x400);word(m,0x2210,0x4000);word(m,0x2214,0);
+    word(m,q.pc,12);q.gpr[3].lo=0x20;q.gpr[4].lo=0x2200;
+    check(handle_syscall(bss_kernel,q,m)==KernelResult::handled&&bss_kernel.threads[q.gpr[2].lo].priority==0);
+    word(m,0x2208,0x6800);word(m,q.pc,12);q.gpr[3].lo=0x20;q.gpr[4].lo=0x2200;
+    check(handle_syscall(bss_kernel,q,m)==KernelResult::invalid);
     std::cout<<"Kernel diagnostic tests passed\n";
 }
