@@ -27,6 +27,8 @@ class IopMachine {
     std::array<Irq,64> irq{};
     std::array<U,16> dma_priority{};
     std::array<bool,16> dma_enabled{};
+    struct SioDma{U address=0,block=0,count=0;bool configured=false,armed=false;};
+    std::array<SioDma,2> sio_dma{};
     std::array<std::array<U,3>,2> spu_dma{};
     std::array<bool,2> spu_dma_irq{};
     std::array<U,2> spu_dma_remaining{};
@@ -181,7 +183,7 @@ public:
         if(v!=0x1000201||!dma_enabled[core?7:4]||!bytes||(madr&3)||madr>ram.size()||bytes>ram.size()-madr)throw std::out_of_range("unsupported SPU2 DMA transfer");
         spu2.dma_begin(core);if(spu2.auto_dma(core)){if(bytes%1024||1024%((bcr&65535)*4))throw std::out_of_range("unsupported partial AutoDMA block");spu_dma[core][0]=madr;spu_dma[core][2]=v;spu_dma_remaining[core]=U(bytes);pump_spu_dma(core,ram);}
         else{spu2.dma_write(core,ram.data()+madr,std::size_t(bytes));spu_dma[core][0]=madr+U(bytes);spu_dma[core][2]=v;finish_spu_dma(core);}return;
-    }spu_dma[core][index]=v;return;}if(IopSpu2::handles(a)){spu2.write(a,v,n);return;}if(IopSio2::handles(a)){sio2.write(a,v,n);return;}if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");for(unsigned i=0;i<n;++i)ram[a+i]=B(v>>(8*i));};
+    }spu_dma[core][index]=v;return;}if(IopSpu2::handles(a)){spu2.write(a,v,n);return;}if(IopSio2::handles(a)){sio2.write(a,v,n);if(a==0x1f808268&&n==4){if(v&1){auto out=sio2.take_dma_output();if(sio_dma[1].armed){auto& d=sio_dma[1];if(out.size()!=d.block*d.count)throw std::out_of_range("SIO2 DMA output size");std::copy(out.begin(),out.end(),ram.begin()+d.address);}else if(!out.empty())throw std::out_of_range("SIO2 DMA output unarmed");for(auto& d:sio_dma)d.armed=false;}else if(v&0xc){for(auto& d:sio_dma)d.armed=false;}}return;}if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");for(unsigned i=0;i<n;++i)ram[a+i]=B(v>>(8*i));};
     for(;out.steps<limit;++out.steps){
         tick_timers(1);try{tick_audio(1,ram);}catch(const std::exception& ex){out.stop=IopStartResult::Stop::bus;out.detail=ex.what();return snapshot();}
         if(!irq_saved&&!sync.schedule(intr_enabled)){
@@ -412,6 +414,8 @@ public:
                         }
                     }else if(imp.library=="dmacman"){
                         switch(imp.ordinal){
+                        case 28:{check(a==11||a==12);auto addr=physical(b);auto& ch=sio_dma[a-11];check(!ch.armed&&!(addr&3)&&d&&e&&std::uint64_t(d)*e<=1024&&std::uint64_t(addr)+std::uint64_t(d)*e*4<=ram.size());check(read(c.r[29]+16,4)==(a==11?1u:0u));ch={addr,d*4,e,true,false};complete(1);continue;}
+                        case 32:{check(a==11||a==12);auto& ch=sio_dma[a-11];check(dma_enabled[a]&&ch.configured&&!ch.armed);if(a==11)sio2.dma_input(ram.data()+ch.address,ch.block,ch.count);else sio2.dma_output(ch.block,ch.count);ch.armed=true;complete(0);continue;}
                         case 33:check(a<dma_priority.size()&&b<8);dma_priority[a]=b;complete(0);continue;
                         case 34:case 35:check(a<dma_enabled.size());dma_enabled[a]=imp.ordinal==34;complete(0);continue;
                         }

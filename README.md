@@ -170,3 +170,7 @@ Original-disc trace: SetVSyncFlag last registered stack pointers 0x1f7fdc0/0x1f7
 ### ADDI and scanout observation
 
 Implemented signed ADDI, preserving upper GPR bits and delay-slot execution; overflow still explicitly stops rather than emulating an exception. Original ISO reaches 519,653,907 runtime iterations at EE syscall 0x77, resident RPC server 109144 function 1, unsupported dmacman:28 (channel 11, address 265024, block size 36, count 1). Local scanout inspection finds both selected 640-pixel-wide display buffers entirely black; 86,893 mixed audio frames remain silent. All 14 CTest and five Python tests pass locally. This is not a playable build.
+
+### SIO2 DMA configuration checkpoint
+
+Added bounded SIO2 input/output block staging, dmacman slice DMA configuration/start for channels 11/12, and disconnected peripheral responses. The original ISO now advances past the dmacman:28 import within the same RPC, then stops at thbase:33 (a0=300); runtime count remains 519,653,907 because this is within the same EE syscall. Synthetic PIO/DMA tests and all 14 CTest plus 5 Python suites pass locally. Actual controller/card behavior and complete original DMA exchange remain unverified. Both scanout buffers are black and audio silent; no playable release.

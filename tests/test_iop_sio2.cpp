@@ -14,5 +14,12 @@ int main(){
     s.write(0x1f808200,(1u<<8)|(1u<<18)|0x10,4);s.write(0x1f808260,0,1);
     bad=false;try{s.write(0x1f808268,1,4);}catch(const std::out_of_range&){bad=true;}check(bad&&!s.pending_irq());
     s.write(0x1f808268,0xc,4);check(s.read(0x1f808274,4)==0);
+    std::vector<std::uint8_t> tx(288,0x81);
+    s.dma_input(tx.data(),144,2);s.dma_output(144,2);
+    s.write(0x1f808200,(140u<<8)|(140u<<18)|0x30u,4);
+    s.write(0x1f808204,(140u<<8)|(140u<<18)|0x31u,4);
+    s.write(0x1f808268,0x201,4);
+    auto out=s.take_dma_output();check(out.size()==288&&std::all_of(out.begin(),out.end(),[](auto b){return b==0xff;})&&s.pending_irq());
+    check(s.take_dma_output().empty());
     std::cout<<"SIO2 disconnected PIO, IRQ and bounds passed\n";
 }
