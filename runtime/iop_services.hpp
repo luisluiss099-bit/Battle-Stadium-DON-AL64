@@ -33,6 +33,7 @@ public:
     bool deliver(EeMemory& ee);
     bool on_vblank(EeMemory& ee,unsigned end);
     bool tick(EeMemory& ee);
+    std::array<std::uint64_t,3> audio_stats()const{return machine_?machine_->audio_stats():std::array<std::uint64_t,3>{};}
     bool reply_pending()const{return !reply_.empty();}
     const std::string& last_error()const{return last_error_;}
     bool rpc_ready()const{return rpc_ready_;}

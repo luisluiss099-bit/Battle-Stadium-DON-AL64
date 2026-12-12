@@ -41,6 +41,7 @@ int main(int argc,char**argv){
                 }
                 for(unsigned r=0;r<32;++r)std::cout<<"r"<<std::dec<<r<<"=0x"<<std::hex<<cpu.gpr[r].lo<<" "<<(r%4==3?"\n":"");
                 std::cout<<"hi=0x"<<cpu.hi<<" lo=0x"<<cpu.lo<<"\n";
+                if(kernel.iop){auto a=kernel.iop->audio_stats();std::cout<<std::dec<<"audio_frames="<<a[0]<<" nonzero="<<a[1]<<" peak="<<a[2]<<"\n";}
                 if(kernel.iop&&!kernel.iop->last_error().empty())std::cout<<kernel.iop->last_error()<<"\n";
                 return 1;
             }
@@ -49,6 +50,7 @@ int main(int argc,char**argv){
         for(auto& t:kernel.threads)if(t.used)std::cout<<"thread "<<(&t-kernel.threads.data())<<" state "<<int(t.state)<<" suspended "<<t.suspended<<" priority "<<t.priority<<" pc "<<t.context.pc<<" sem "<<t.waiting_sema<<"\n";
         for(unsigned i=0;i<4;++i){auto base=0x10000000+0x800*i;std::cout<<"timer "<<i<<" count "<<image.memory.read32(base)<<" mode "<<image.memory.read32(base+0x10)<<" cmp "<<image.memory.read32(base+0x20)<<"\n";}
         std::cout<<"intc "<<image.memory.read32(0x1000f000)<<" mask "<<image.memory.read32(0x1000f010)<<"\n";
+        if(kernel.iop){auto a=kernel.iop->audio_stats();std::cout<<std::dec<<"audio_frames="<<a[0]<<" nonzero="<<a[1]<<" peak="<<a[2]<<"\n";}
         std::cout<<"debug="<<kernel.debug_log<<"\n";
     }catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 2;}
 }

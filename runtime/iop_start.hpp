@@ -22,13 +22,17 @@ struct IopStartResult {
 // Shared, resident IOP state. All state is copyable for transactional loads.
 class IopMachine {
     using U=std::uint32_t;using B=std::uint8_t;
-    struct Irq {U mode=0,handler=0,arg=0;bool enabled=false;};
+    struct Irq {U mode=0,handler=0,arg=0;bool enabled=false;U gp=0;};
     struct Library {U table=0,version=0;std::vector<U> entries;};
     std::array<Irq,64> irq{};
     std::array<U,16> dma_priority{};
     std::array<bool,16> dma_enabled{};
     std::array<std::array<U,3>,2> spu_dma{};
     std::array<bool,2> spu_dma_irq{};
+    std::array<U,2> spu_dma_remaining{};
+    U sample_phase=0;
+    std::uint64_t audio_frames=0,audio_nonzero=0;
+    U audio_peak=0;
     struct HardTimer {U prescale=0,mode=0,count=0,compare=0,phase=0,handler=0,arg=0,gp=0;bool running=false,pending=false;};
     std::array<HardTimer,6> hard_timers{};
     IopSync sync;
@@ -66,11 +70,37 @@ class IopMachine {
     std::string debug_log_;
     U last_dma=0;
     std::size_t outbound_bytes=0;
+    void finish_spu_dma(unsigned core){spu2.dma_complete(core);spu_dma[core][1]&=65535;spu_dma[core][2]&=~0x1000000u;spu_dma_irq[core]=true;}
+    void pump_spu_dma(unsigned core,const std::vector<B>& ram){
+        if(!spu_dma_remaining[core])return;
+        if(!spu2.auto_dma(core))throw std::out_of_range("SPU2 AutoDMA disabled during transfer");
+        while(spu_dma_remaining[core]&&spu2.auto_dma_free(core)){
+            const auto addr=spu_dma[core][0];spu2.dma_write(core,ram.data()+addr,1024);
+            spu_dma[core][0]+=1024;spu_dma_remaining[core]-=1024;
+            U block=spu_dma[core][1]&65535;
+            spu_dma[core][1]=block|((spu_dma_remaining[core]/(block*4))<<16);
+        }
+        if(!spu_dma_remaining[core])finish_spu_dma(core);
+    }
+    bool begin_spu_irq(){
+        auto& c=sync.cpu();if(irq_saved||!intr_enabled||(sync.threads[sync.current].state==IopSync::State::running&&c.delay))return false;
+        for(unsigned core=0;core<2;++core){const U line=core?0x28:0x24;
+            if(!spu_dma_irq[core]||!irq[line].enabled||!irq[line].handler)continue;
+            spu_dma_irq[core]=false;irq_saved=c;irq_thread=sync.current;c={};c.pc=irq[line].handler;c.r[4]=irq[line].arg;c.r[28]=irq[line].gp;c.r[29]=0x1f8000;c.r[31]=irq_return;return true;
+        }
+        return false;
+    }
     bool mapped(U addr,U n)const{for(auto& [base,end]:images)if(addr>=base&&std::uint64_t(addr)+n<=end)return true;return false;}
 public:
     explicit IopMachine(U bottom=0x1c0000):sync(bottom,0x1f0000,0,0),stack_bottom(bottom){}
     void tick_timers(U cycles){system_ticks+=cycles;for(unsigned i=0;i<6;++i){auto& t=hard_timers[i];if(!t.running)continue;const auto elapsed=std::uint64_t(t.phase)+cycles;t.phase=U(elapsed%t.prescale);const auto next=std::uint64_t(t.count)+elapsed/t.prescale;
         if(t.handler&&t.compare&&next>=t.compare){t.pending=true;t.count=U(next%t.compare);}else t.count=U(next);if(i<3)t.count&=65535;}}
+    bool device_irq_pending()const{if(!intr_enabled||irq_saved)return false;for(unsigned core=0;core<2;++core){U line=core?0x28:0x24;if(spu_dma_irq[core]&&irq[line].enabled&&irq[line].handler)return true;}return false;}
+    void tick_audio(U cycles,const std::vector<B>& ram){
+        const auto elapsed=std::uint64_t(sample_phase)+cycles;sample_phase=U(elapsed%768);
+        for(auto frames=elapsed/768;frames;--frames){auto f=spu2.render_frame();++audio_frames;if(f[0]||f[1])++audio_nonzero;audio_peak=std::max({audio_peak,U(std::abs(int(f[0]))),U(std::abs(int(f[1])))});for(unsigned i=0;i<2;++i)pump_spu_dma(i,ram);}
+    }
+    std::array<std::uint64_t,3> audio_stats()const{return {audio_frames,audio_nonzero,audio_peak};}
     bool timer_pending()const{for(auto& t:hard_timers)if(t.pending)return true;return false;}
     bool on_timer(std::vector<B>& ram,std::string& error,IopAllocations* heap=nullptr){
         if(!intr_enabled||irq_saved||active_rpc)return true;
@@ -146,14 +176,16 @@ public:
     auto physical=[](U a){return a>=0x80000000&&a<0xc0000000?a&0x1fffffffu:a;};
     U last_bus_address=0,last_bus_value=0;unsigned last_bus_width=0;bool last_bus_write=false;
     auto read=[&](U a,unsigned n){a=physical(a);last_bus_address=a;last_bus_width=n;last_bus_write=false;if(a==0x1f801404&&n==4)return spu_bus_address;if(a==0x1f801014&&n==4)return spu_bus_delay;if(a==0x1f80140c&&n==4)return spu_bus2_address;if(a==0x1f801414&&n==4)return spu_bus2_delay;if((a==0x1f8010f0||a==0x1f801570)&&n==4){U v=0;unsigned base=a==0x1f8010f0?0:7;for(unsigned i=0;i<7;++i)v|=(dma_priority[base+i]|(dma_enabled[base+i]?8u:0u))<<(4*i);return v;}if((n==4||n==2)&&((a>=0x1f8010c0&&a<=0x1f8010ca)||(a>=0x1f801500&&a<=0x1f80150a))&&!(a&(n-1))){U core=a>=0x1f801500,off=a-(core?0x1f801500:0x1f8010c0),v=spu_dma[core][off/4];return n==4?v:(v>>((off&2)*8))&0xffff;}if(IopSpu2::handles(a))return spu2.read(a,n);if(IopSio2::handles(a))return sio2.read(a,n);if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");U v=0;for(unsigned i=0;i<n;++i)v|=U(ram[a+i])<<(8*i);return v;};
-    auto write=[&](U a,U v,unsigned n){a=physical(a);last_bus_address=a;last_bus_value=v;last_bus_width=n;last_bus_write=true;if(startup&&!(a>=startup->base&&std::uint64_t(a)+n<=std::uint64_t(startup->base)+startup->bytes.size())&&!(a>=0x1ff800&&std::uint64_t(a)+n<=0x200000))local_only=false;if(a==0x1f801404&&n==4){if((v&0x1fffffffu)!=0x1f900000u)throw std::out_of_range("SPU2 remap unsupported");spu_bus_address=v;return;}if(a==0x1f801014&&n==4){spu_bus_delay=v;return;}if(a==0x1f80140c&&n==4){if((v&0x1fffffffu)!=0x1f900800u)throw std::out_of_range("SPU2 secondary remap unsupported");spu_bus2_address=v;return;}if(a==0x1f801414&&n==4){spu_bus2_delay=v;return;}if((a==0x1f8010f0||a==0x1f801570)&&n==4){unsigned base=a==0x1f8010f0?0:7;for(unsigned i=0;i<7;++i){dma_priority[base+i]=(v>>(4*i))&7;dma_enabled[base+i]=(v>>(4*i+3))&1;}return;}if((n==4||n==2)&&((a>=0x1f8010c0&&a<=0x1f8010ca)||(a>=0x1f801500&&a<=0x1f80150a))&&!(a&(n-1))){U core=a>=0x1f801500,off=a-(core?0x1f801500:0x1f8010c0),index=off/4,shift=(off&2)*8;if(n==2)v=(spu_dma[core][index]&~(0xffffu<<shift))|((v&0xffff)<<shift);if(index==2&&(v&0x1000000)){
+    auto write=[&](U a,U v,unsigned n){a=physical(a);last_bus_address=a;last_bus_value=v;last_bus_width=n;last_bus_write=true;if(startup&&!(a>=startup->base&&std::uint64_t(a)+n<=std::uint64_t(startup->base)+startup->bytes.size())&&!(a>=0x1ff800&&std::uint64_t(a)+n<=0x200000))local_only=false;if(a==0x1f801404&&n==4){if((v&0x1fffffffu)!=0x1f900000u)throw std::out_of_range("SPU2 remap unsupported");spu_bus_address=v;return;}if(a==0x1f801014&&n==4){spu_bus_delay=v;return;}if(a==0x1f80140c&&n==4){if((v&0x1fffffffu)!=0x1f900800u)throw std::out_of_range("SPU2 secondary remap unsupported");spu_bus2_address=v;return;}if(a==0x1f801414&&n==4){spu_bus2_delay=v;return;}if((a==0x1f8010f0||a==0x1f801570)&&n==4){unsigned base=a==0x1f8010f0?0:7;for(unsigned i=0;i<7;++i){dma_priority[base+i]=(v>>(4*i))&7;dma_enabled[base+i]=(v>>(4*i+3))&1;}return;}if((n==4||n==2)&&((a>=0x1f8010c0&&a<=0x1f8010ca)||(a>=0x1f801500&&a<=0x1f80150a))&&!(a&(n-1))){U core=a>=0x1f801500,off=a-(core?0x1f801500:0x1f8010c0),index=off/4,shift=(off&2)*8;if(n==2)v=(spu_dma[core][index]&~(0xffffu<<shift))|((v&0xffff)<<shift);if(spu_dma_remaining[core])throw std::out_of_range("SPU2 DMA register write while busy");if(index==2&&(v&0x1000000)){
         const U madr=spu_dma[core][0]&0xffffffu,bcr=spu_dma[core][1];const std::uint64_t bytes=std::uint64_t(bcr&65535)*(bcr>>16)*4;
         if(v!=0x1000201||!dma_enabled[core?7:4]||!bytes||(madr&3)||madr>ram.size()||bytes>ram.size()-madr)throw std::out_of_range("unsupported SPU2 DMA transfer");
-        spu2.dma_write(core,ram.data()+madr,std::size_t(bytes));spu_dma[core][0]=madr+U(bytes);spu_dma[core][1]&=65535;spu_dma[core][2]=v&~0x1000000u;spu_dma_irq[core]=true;return;
+        spu2.dma_begin(core);if(spu2.auto_dma(core)){if(bytes%1024||1024%((bcr&65535)*4))throw std::out_of_range("unsupported partial AutoDMA block");spu_dma[core][0]=madr;spu_dma[core][2]=v;spu_dma_remaining[core]=U(bytes);pump_spu_dma(core,ram);}
+        else{spu2.dma_write(core,ram.data()+madr,std::size_t(bytes));spu_dma[core][0]=madr+U(bytes);spu_dma[core][2]=v;finish_spu_dma(core);}return;
     }spu_dma[core][index]=v;return;}if(IopSpu2::handles(a)){spu2.write(a,v,n);return;}if(IopSio2::handles(a)){sio2.write(a,v,n);return;}if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");for(unsigned i=0;i<n;++i)ram[a+i]=B(v>>(8*i));};
     for(;out.steps<limit;++out.steps){
-        tick_timers(1);
+        tick_timers(1);try{tick_audio(1,ram);}catch(const std::exception& ex){out.stop=IopStartResult::Stop::bus;out.detail=ex.what();return snapshot();}
         if(!irq_saved&&!sync.schedule(intr_enabled)){
+            if(begin_spu_irq())continue;
             out.waiting=sync.waiting();
             out.stop=sync.threads[1].state==IopSync::State::finished?(out.waiting?IopStartResult::Stop::quiescent:IopStartResult::Stop::returned):IopStartResult::Stop::blocked;
             return snapshot();
@@ -165,10 +197,7 @@ public:
             if(timer_irq){auto& t=hard_timers[timer_irq-1];if(c.r[2])t.compare=c.r[2];else t.running=false;timer_irq=0;}
             c=*irq_saved;irq_saved.reset();if(external_irq){external_irq=false;out.stop=IopStartResult::Stop::irq_done;return snapshot();}continue;
         }
-        bool took_spu_irq=false;
-        if(!irq_saved&&intr_enabled&&!c.delay){for(unsigned core=0;core<2;++core){const U line=core?0x28:0x24;
-            if(spu_dma_irq[core]&&irq[line].enabled&&irq[line].handler){spu_dma_irq[core]=false;irq_saved=c;irq_thread=sync.current;c.pc=irq[line].handler;c.r[4]=irq[line].arg;c.r[29]=0x1f8000;c.r[31]=irq_return;c.load_reg=0;took_spu_irq=true;break;}}}
-        if(took_spu_irq)continue;
+        if(begin_spu_irq())continue;
         if(!irq_saved&&intr_enabled&&!c.delay&&sio2.pending_irq()&&irq[17].enabled&&irq[17].handler){
             irq_saved=c;irq_thread=sync.current;c.pc=irq[17].handler;c.r[4]=irq[17].arg;c.r[29]=0x1f8000;c.r[31]=irq_return;c.load_reg=0;continue;
         }
@@ -348,7 +377,7 @@ public:
                         }
                     }else if(imp.library=="intrman"){
                         switch(imp.ordinal){
-                        case 4:check(a<irq.size()&&!irq[a].handler&&mapped(d,4)&&!(d&3)&&b<=2);irq[a]={b,d,e,false};complete(0);continue;
+                        case 4:check(a<irq.size()&&!irq[a].handler&&mapped(d,4)&&!(d&3)&&b<=2);irq[a]={b,d,e,irq[a].enabled,c.r[28]};complete(0);continue;
                         case 5:if(a>=irq.size()){complete(U(-101));continue;}if(!irq[a].handler){complete(U(-105));continue;}irq[a]={};complete(0);continue;
                         case 6:check(a<irq.size());irq[a].enabled=true;complete(0);continue;
                         case 7:check(a<irq.size());if(b)write(b,irq[a].enabled?1:0,4);irq[a].enabled=false;complete(0);continue;
@@ -394,7 +423,7 @@ public:
         if(!mapped(c.pc,4)){out.stop=IopStartResult::Stop::bus;out.detail="PC outside loaded modules";return snapshot();}
         auto s=c.step(read,write);if(s!=IopCpu::Stop::none){out.stop=s==IopCpu::Stop::bus?IopStartResult::Stop::bus:IopStartResult::Stop::opcode;if(s==IopCpu::Stop::bus)out.detail=std::string(last_bus_write?"write":"read")+" address="+std::to_string(last_bus_address)+" width="+std::to_string(last_bus_width)+" value="+std::to_string(last_bus_value)+" spu0madr="+std::to_string(spu_dma[0][0])+" bcr="+std::to_string(spu_dma[0][1]);else out.detail="opcode="+std::to_string(read(c.pc,4));return snapshot();}
     }
-    out.pc=sync.cpu().pc;return snapshot();
+    out.pc=sync.cpu().pc;out.detail="budget dma0="+std::to_string(spu_dma_remaining[0])+" dma1="+std::to_string(spu_dma_remaining[1])+" intr="+std::to_string(intr_enabled)+" irq="+std::to_string(bool(irq_saved));return snapshot();
     }
 };
 inline IopStartResult trial_iop_start(const IopImage& image,unsigned limit=100000){

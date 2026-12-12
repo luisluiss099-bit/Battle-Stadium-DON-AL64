@@ -145,5 +145,25 @@ int main(){
     check(tm.on_timer(ram,timer_error)&&ram[0x51180]==1&&!tm.timer_pending());tm.tick_timers(2000);check(!tm.timer_pending());tm.tick_timers(48);check(tm.timer_pending());
     check(tm.on_timer(ram,timer_error)&&ram[0x51180]==2);
     IopSync sw(0x1c0000,0x1f0000,0x20000,0);sw.cpu().r[31]=0x20010;check(sw.wake_thread(1)==0);sw.sleep_thread();check(sw.schedule()&&sw.cpu().pc==0x20010&&sw.threads[1].wakeup==0);sw.cpu().r[31]=0x20020;sw.sleep_thread();check(!sw.schedule()&&sw.thread_status(1)[9]==1);check(sw.wake_thread(1)==0&&sw.schedule()&&sw.cpu().pc==0x20020);
+    // Enable DMA IRQ before registering the callback, then queue two transfers.
+    // The second waits for the PCM consumer to release both physical buffers.
+    IopMachine ad;IopImage ai;ai.base=ai.entry=0x52000;ai.name="adma";ai.bytes.resize(0x2000);
+    U ap=0;auto aw=[&](U w){put(ai.bytes,ap,w);ap+=4;};
+    auto ali=[&](U reg,U value){aw(0x3c000000|(reg<<16)|(value>>16));aw(0x34000000|(reg<<21)|(reg<<16)|(value&65535));};
+    auto acall=[&](U off){aw(jal(ai.base+off));aw(0);};
+    auto ast=[&](U addr,U value,bool half=false){ali(8,addr);ali(9,value);aw((half?0xa5000000u:0xad000000u)|(9<<16));};
+    ai.imports.emplace(ai.base+0x280,IopImport{"intrman",0x101,6});ai.imports.emplace(ai.base+0x288,IopImport{"intrman",0x101,4});ai.imports.emplace(ai.base+0x290,IopImport{"dmacman",0x101,34});
+    aw(0x03e08021);ali(4,0x24);acall(0x280);ali(4,0x24);ali(5,1);ali(6,ai.base+0x200);ali(7,ai.base+0x300);acall(0x288);ali(4,4);acall(0x290);
+    ast(0x1f9001b0,1,true);ast(0x1f900760,0x3fff,true);ast(0x1f900762,0x3fff,true);ast(0x1f90076c,0x3fff,true);ast(0x1f90076e,0x3fff,true);
+    for(U addr:{0x53000u,0x53800u}){ast(0x1f8010c0,addr);ast(0x1f8010c4,0x00200010);ast(0x1f8010c8,0x01000201);}
+    aw(0x02000008);aw(0x24020000);check(ap<=0x200);
+    // IRQ callback increments a word at its argument and returns.
+    put(ai.bytes,0x200,0x8c880000);put(ai.bytes,0x204,0);put(ai.bytes,0x208,0x25080001);put(ai.bytes,0x20c,0xac880000);put(ai.bytes,0x210,0x03e00008);put(ai.bytes,0x214,0x24020001);
+    for(U j=0x1000;j<0x2000;j+=2){ai.bytes[j]=0;ai.bytes[j+1]=0x20;}
+    x=ad.load(ai,ram);check(x.stop==IopStartResult::Stop::returned&&ram[ai.base+0x300]==1&&!ad.device_irq_pending());
+    ad.tick_audio(768*256,ram);check(!ad.device_irq_pending());
+    ad.tick_audio(768*256,ram);check(ad.device_irq_pending());
+    x=ad.run(ram);check(x.stop==IopStartResult::Stop::returned&&ram[ai.base+0x300]==2&&!ad.device_irq_pending());
+    auto stats=ad.audio_stats();check(stats[0]>=512&&stats[1]>=512&&stats[2]>0);
     std::cout<<"IOP event/semaphore scheduler, resident linking and guest RPC callback checks passed\n";
 }

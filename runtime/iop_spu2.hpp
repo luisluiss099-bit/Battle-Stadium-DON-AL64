@@ -12,6 +12,7 @@ class IopSpu2 {
     std::array<H,1024> regs_{};
     std::vector<H> ram_=std::vector<H>(1u<<20,0);
     std::array<U,2> tsa_{};
+    std::array<H,2> dma_status_{};
     struct Adma {unsigned head=0,queued=0,pos=0;};
     std::array<Adma,2> adma_{};
     struct Voice {
@@ -67,6 +68,10 @@ class IopSpu2 {
     }
     void store_tsa(unsigned core){const auto base=core*0x400;regs_[(base+0x1a8)/2]=H(tsa_[core]>>16);regs_[(base+0x1aa)/2]=H(tsa_[core]);}
 public:
+    void dma_begin(unsigned core){dma_status_.at(core)=0x400;}
+    void dma_complete(unsigned core){dma_status_.at(core)=0x80;}
+    bool auto_dma(unsigned core)const{return (regs_.at((core*0x400+0x1b0)/2)&(1u<<core))!=0;}
+    unsigned auto_dma_free(unsigned core)const{return 2-adma_.at(core).queued;}
     // Full 1024-byte MEMIN blocks are planar: 256 left then 256 right samples.
     // The two physical buffers are never overwritten before their samples are consumed.
     void dma_write(unsigned core,const std::uint8_t* src,std::size_t n){
@@ -85,7 +90,7 @@ public:
     U read(U addr,unsigned n)const{
         if(!handles(addr)||n!=2||(addr&1))throw std::out_of_range("SPU2 register width");
         U off=index(addr),c=off&0x3ff;
-        if(c==0x344)return 0; // idle configuration only: no asynchronous transfer started
+        if(c==0x344)return dma_status_[off/0x400];
         if(c==0x340)return end_mask(off/0x400)&0xffff;
         if(c==0x342)return end_mask(off/0x400)>>16;
         if(off==0x7c2)return 0; // no SPU2 interrupt generated yet
@@ -103,7 +108,7 @@ public:
         if(c==0x1b0){if(v&~(1u<<core))throw std::out_of_range("SPU2 AutoDMA mode unsupported");if(!v)adma_[core]={};regs_[off/2]=v;return;}
         if(off==0x7c2){if(v)throw std::out_of_range("SPU2 IRQ status write");return;}
         if(c==0x19a&&(v&0x30)==0x30)throw std::out_of_range("SPU2 DMA read unsupported");
-        if(config(off)){regs_[off/2]=v;return;}
+        if(config(off)){regs_[off/2]=v;if(c==0x19a&&!(v&0x8000))dma_status_[core]=0;return;}
         throw std::out_of_range("unsupported SPU2 register write");
     }
     // One 48-kHz frame, nearest-neighbor pitch, fixed gain, dry path only.
