@@ -228,3 +228,7 @@ The original ISO passed the prior channel 4 CHCR write and reached VDEC 0x300000
 ### Initial MPEG-2 BDEC and IPU output DMA
 
 The original ISO passed VDEC and reached channel 3 CHCR 0x100, EE PC 0x107b2c, iteration 3,987,455,132, with 48 quadwords requested. Channel 3 now waits for actual decoded data and supports normal RAM and wrapping SPR destinations. Initial MPEG-2 BDEC uses standard H.262 VLC, quantization, scan orders, mismatch control, numerical IDCT and RAW16 planar output. A local synthetic intra DC macroblock test verifies all 384 samples and 48-quadword DMA including wrap. Exact hardware rounding, stream coverage and real movie output remain to be validated. MPEG1, IDEC, CSC and PACK remain unsupported. No game assets or external implementation source included. No gameplay or device claim.
+
+### MPEG long AC prefix correction
+
+Original ISO advanced through channel 3 and the first BDEC command, stopping at the second BDEC at iteration 3,987,455,878. The 14-bit run-zero AC codes had an incorrect leading binary value; corrected the 16 entries and added prefix-freedom and spatially varying long-coefficient regression tests. A local independent decode of all 40 macroblocks of the first slice of the actual opening stream matched 98.626% of 15,360 samples exactly against FFmpeg, with maximum absolute difference 1. Original video and reference decoder were used locally only, not committed. Full-game integration and output remain to be validated.

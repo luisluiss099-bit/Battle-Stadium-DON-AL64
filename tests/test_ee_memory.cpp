@@ -125,6 +125,18 @@ int main(){
     require(image.memory.read32(0x1000b020)==48&&(image.memory.read32(0x1000b000)&0x100),"IPU output waits");
     image.memory.write(0x10007010,mb,16);write32(0x10002000,0x2c010000);
     require(image.memory.read32(0x70003ff0)==0x00800080&&image.memory.read32(0x70000000)==0x00800080&&image.memory.read32(0x1000b020)==0&&!(image.memory.read32(0x1000b000)&0x100)&&(image.memory.read32(0x1000e010)&8),"IPU RAW16 DMA wraps");
+    // Both coefficient tables must be prefix-free including the common long codes.
+    auto prefix_free=[](const auto& short_table){
+        std::vector<mpeg::Ac> entries(std::begin(short_table),std::end(short_table));entries.insert(entries.end(),std::begin(mpeg::common),std::end(mpeg::common));
+        for(unsigned i=0;i<entries.size();++i)for(unsigned j=0;j<entries.size();++j)if(i!=j&&entries[i].len<=entries[j].len)require(entries[i].code!=(entries[j].code>>(entries[j].len-entries[i].len)),"MPEG AC prefix collision");
+    };prefix_free(mpeg::b14);prefix_free(mpeg::b15);
+    // Intra VLC format one with a 14-bit run-0 level-30 code, followed by EOB.
+    EeIpu long_ac;std::uint8_t long_mb[16]={};unsigned bit=0;
+    auto emit=[&](unsigned code,unsigned n){for(unsigned i=n;i>0;--i,++bit)long_mb[bit/8]|=((code>>(i-1))&1)<<(7-bit%8);};
+    emit(4,3);emit(17,14);emit(0,1);emit(6,4);for(unsigned i=0;i<3;++i){emit(4,3);emit(6,4);}for(unsigned i=0;i<2;++i){emit(0,2);emit(6,4);}emit(1,1);
+    std::uint8_t weights[16];std::fill_n(weights,16,16);long_ac.write(0x10002000,0x50000000);for(unsigned i=0;i<4;++i)long_ac.push(weights,16);
+    long_ac.write(0x10002010,0x00200000);long_ac.write(0x10002000,0x2c100000);require(long_ac.push(long_mb,16)&&long_ac.can_pop(),"BDEC long AC VLC");
+    long_ac.pop(qword);require(qword[0]!=qword[14],"BDEC AC produces spatial variation");
     // A resumed REF tag drains a real RAM payload only while FIFO has room.
     for(unsigned j=0;j<10;++j)image.memory.write(0x6000+j*16,bv,16);
     write32(0x6100,0x70000000);write32(0x6104,0);
