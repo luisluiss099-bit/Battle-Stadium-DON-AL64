@@ -1,0 +1,90 @@
+#include "ee_cpu.hpp"
+#include <limits>
+namespace al64 {
+namespace {
+using U32=std::uint32_t; using U64=std::uint64_t;
+U64 sx32(U32 x){return U64(x) | ((x&0x80000000u)?0xffffffff00000000ULL:0);}
+U64 sx16(U32 x){return U64(x&0xffffu) | ((x&0x8000u)?0xffffffffffff0000ULL:0);}
+bool lt(U64 a,U64 b){return (a^(1ULL<<63))<(b^(1ULL<<63));}
+U64 satpair(U64 a,U64 b){
+    U64 result=0;
+    for(unsigned i=0;i<2;++i){U64 sum=U32(a>>(32*i))+U64(U32(b>>(32*i)));
+        result|=(sum>0xffffffffULL?0xffffffffULL:sum)<<(32*i);}
+    return result;
+}
+}
+StepResult step(EeCpu& c,EeMemory& m){
+    const U32 p=c.pc; U32 w=0;
+    auto stop=[&](Stop s){return StepResult{s,p,w};};
+    try {w=m.read32(p);} catch(const std::exception&){return stop(Stop::memory_fault);}
+    const U32 op=w>>26,rs=(w>>21)&31,rt=(w>>16)&31,rd=(w>>11)&31,sa=(w>>6)&31,fn=w&63,imm=w&0xffff;
+    const auto a=c.gpr[rs].lo,b=c.gpr[rt].lo;
+    auto put=[&](U32 r,U64 x){if(r)c.gpr[r].lo=x;};
+    bool branch=false;U32 dest=0;
+    const bool control=(op>=2&&op<=7)||(op==0&&(fn==8||fn==9));
+    if(c.delay&&control)return stop(Stop::branch_in_delay);
+    auto jump=[&](U32 d){branch=true;dest=d;};
+    auto cond=[&](bool t){jump(t?p+4+U32(sx16(imm)*4):p+8);};
+    try {
+        switch(op){
+        case 0:
+            switch(fn){
+            case 0: if(rs)return stop(Stop::unsupported);put(rd,sx32(U32(b)<<sa));break;
+            case 2: if(rs)return stop(Stop::unsupported);put(rd,sx32(U32(b)>>sa));break;
+            case 8: if(rt||rd||sa)return stop(Stop::unsupported);jump(U32(a));break;
+            case 9: if(rt||sa)return stop(Stop::unsupported);put(rd,sx32(p+8));jump(U32(a));break;
+            case 12: return stop(Stop::syscall);
+            case 0x10: if(rs||rt||sa)return stop(Stop::unsupported);put(rd,c.hi);break;
+            case 0x11: if(rt||rd||sa)return stop(Stop::unsupported);c.hi=a;break;
+            case 0x12: if(rs||rt||sa)return stop(Stop::unsupported);put(rd,c.lo);break;
+            case 0x13: if(rt||rd||sa)return stop(Stop::unsupported);c.lo=a;break;
+            case 0x21: if(sa)return stop(Stop::unsupported);put(rd,sx32(U32(a)+U32(b)));break;
+            case 0x23: if(sa)return stop(Stop::unsupported);put(rd,sx32(U32(a)-U32(b)));break;
+            case 0x24: if(sa)return stop(Stop::unsupported);put(rd,a&b);break;
+            case 0x25: if(sa)return stop(Stop::unsupported);put(rd,a|b);break;
+            case 0x26: if(sa)return stop(Stop::unsupported);put(rd,a^b);break;
+            case 0x27: if(sa)return stop(Stop::unsupported);put(rd,~(a|b));break;
+            case 0x2a: if(sa)return stop(Stop::unsupported);put(rd,lt(a,b));break;
+            case 0x2b: if(sa)return stop(Stop::unsupported);put(rd,a<b);break;
+            case 0x2d: if(sa)return stop(Stop::unsupported);put(rd,a+b);break;
+            case 0x2f: if(sa)return stop(Stop::unsupported);put(rd,a-b);break;
+            default:return stop(Stop::unsupported);
+            }break;
+        case 2:jump(((p+4)&0xf0000000u)|((w&0x03ffffffu)<<2));break;
+        case 3:put(31,sx32(p+8));jump(((p+4)&0xf0000000u)|((w&0x03ffffffu)<<2));break;
+        case 4:cond(a==b);break;
+        case 5:cond(a!=b);break;
+        case 6:if(rt)return stop(Stop::unsupported);cond(a==0||lt(a,0));break;
+        case 7:if(rt)return stop(Stop::unsupported);cond(a!=0&&!lt(a,0));break;
+        case 9:put(rt,sx32(U32(a)+U32(sx16(imm))));break;
+        case 10:put(rt,lt(a,sx16(imm)));break;
+        case 11:put(rt,a<sx16(imm));break;
+        case 12:put(rt,a&imm);break;
+        case 13:put(rt,a|imm);break;
+        case 14:put(rt,a^imm);break;
+        case 15:if(rs)return stop(Stop::unsupported);put(rt,sx32(imm<<16));break;
+        case 25:put(rt,a+sx16(imm));break;
+        case 28:
+            if(fn==0x28&&sa==0x10){
+                const auto h=satpair(c.gpr[rs].hi,c.gpr[rt].hi);
+                const auto l=satpair(a,b);if(rd)c.gpr[rd]={l,h};
+            }else if((fn==0x11||fn==0x13)&&!(w&0x001fffc0)){
+                if(fn==0x11)c.hi1=a;else c.lo1=a;
+            }else return stop(Stop::unsupported);
+            break;
+        case 35:put(rt,sx32(m.read32(U32(a+sx16(imm)))));break;
+        case 39:put(rt,m.read32(U32(a+sx16(imm))));break;
+        case 43:{
+            const U32 addr=U32(a+sx16(imm));if(addr&3)return stop(Stop::memory_fault);
+            const std::uint8_t bytes[]={std::uint8_t(b),std::uint8_t(b>>8),std::uint8_t(b>>16),std::uint8_t(b>>24)};
+            m.write(addr,bytes,4);break;
+        }
+        default:return stop(Stop::unsupported);
+        }
+    }catch(const std::exception&){return stop(Stop::memory_fault);}
+    c.gpr[0]={};
+    if(c.delay){c.pc=c.target;c.delay=false;}
+    else{c.pc=p+4;if(branch){c.delay=true;c.target=dest;}}
+    return stop(Stop::none);
+}
+}

@@ -1,0 +1,27 @@
+#include "ee_cpu.hpp"
+#include <fstream>
+#include <iostream>
+#include <iomanip>
+#include <iterator>
+#include <string>
+int main(int argc,char**argv){
+    if(argc!=2&&argc!=3){std::cerr<<"usage: ee_probe local.elf [max_steps]\n";return 2;}
+    try{
+        unsigned long count=argc==3?std::stoul(argv[2]):1000;
+        if(!count||count>1000000)throw std::invalid_argument("max_steps outside 1..1000000");
+        std::ifstream f(argv[1],std::ios::binary);if(!f)throw std::runtime_error("cannot open ELF");
+        f.seekg(0,std::ios::end);auto size=f.tellg();
+        if(size<0||size>64*1024*1024)throw std::runtime_error("ELF too large");
+        f.seekg(0);std::vector<std::uint8_t> b(static_cast<std::size_t>(size));
+        if(!f.read(reinterpret_cast<char*>(b.data()),size))throw std::runtime_error("cannot read ELF");
+        auto image=al64::load_elf(b);al64::EeCpu cpu;cpu.pc=image.entry;
+        for(unsigned long n=0;n<count;++n){
+            auto s=al64::step(cpu,image.memory);
+            if(s.stop!=al64::Stop::none){
+                std::cout<<"steps="<<n<<" stop="<<static_cast<int>(s.stop)<<" pc=0x"<<std::hex<<s.pc
+                         <<" word=0x"<<s.word<<" delay="<<cpu.delay<<"\n";return 1;
+            }
+        }
+        std::cout<<"step budget reached: "<<count<<" pc=0x"<<std::hex<<cpu.pc<<"\n";
+    }catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 2;}
+}
