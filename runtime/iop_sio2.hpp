@@ -5,7 +5,7 @@
 #include <vector>
 #include <algorithm>
 namespace al64 {
-// Bounded synchronous PIO implementation. DMA support for disconnected peripherals only.
+// Bounded synchronous PIO implementation. Single-port digital/analog controller and disconnected cards.
 class IopSio2 {
     using U=std::uint32_t;using B=std::uint8_t;
     std::array<U,16> queue_{};
@@ -14,22 +14,55 @@ class IopSio2 {
     unsigned tx_block_=0,rx_block_=0,rx_count_=0;
     std::size_t read_pos_=0;
     U ctrl_=0,stat_=0x1d100,istat_=0;
+    bool connected_=false,config_=false,analog_=false;
+    std::uint16_t buttons_=0;
+    std::array<B,4> sticks_{128,128,128,128};
+    std::array<B,6> motors_{255,255,255,255,255,255};
+    std::uint64_t polls_=0;
+    bool pad_reply(U cmd,const B* in,U n,std::vector<B>& out,U rx){
+        if(!connected_||(cmd&3)!=0||n<2||in[0]!=1)return false;
+        auto set=[&](unsigned i,B v){if(i<rx)out[i]=v;};
+        auto fill=[&](std::initializer_list<B> values){unsigned i=3;for(B v:values)set(i++,v);};
+        const auto op=in[1];B mode=config_?0xf3:analog_?0x73:0x41;
+        if(op!=0x42&&op!=0x43&&!config_)return false;
+        set(0,0xff);set(1,mode);set(2,0x5a);
+        if(op==0x42||(op==0x43&&!config_)){
+            ++polls_;set(3,B(~buttons_));set(4,B(~buttons_>>8));
+            if(analog_)for(unsigned i=0;i<4;++i)set(5+i,sticks_[i]);
+        }else if(op==0x43)fill({0,0,0,0,0,0});
+        else switch(op){
+        case 0x41:if(analog_)fill({0xff,0xff,3,0,0,0x5a});else fill({0,0,0,0,0,0});break;
+        case 0x44:if(n<5)return false;analog_=in[3]==1;fill({0,0,0,0,0,0});break;
+        case 0x45:fill({3,2,B(analog_),2,1,0});break;
+        case 0x46:if(n<4)return false;if(in[3]==0)fill({0,0,1,2,0,10});else fill({0,0,1,1,1,20});break;
+        case 0x47:fill({0,0,2,0,1,0});break;
+        case 0x4c:if(n<4)return false;fill({0,0,0,B(in[3]==0?4:7),0,0});break;
+        case 0x4d:for(unsigned i=0;i<6;++i){set(3+i,motors_[i]);if(3+i<n)motors_[i]=in[3+i];}break;
+        default:return false;
+        }
+        if(op==0x43&&n>=4)config_=in[3]==1;
+        return true;
+    }
     void start(){
-        std::size_t pos=0,dp=0;std::vector<B> out,dout;bool any=false;
+        std::size_t pos=0,dp=0;std::vector<B> out,dout;bool any=false,all_connected=true;
         for(U cmd:queue_){
             if(!cmd)break;
             const U tx=(cmd>>8)&511,rx=(cmd>>18)&511;
             if(!tx||tx>256||rx>256)throw std::out_of_range("SIO2 length");
-            if(cmd&0x10){if(!tx_block_||tx>tx_block_||dp+tx_block_>dma_tx_.size())throw std::out_of_range("SIO2 TX DMA bounds");dp+=tx_block_;}
-            else {if(pos+tx>tx_.size())throw std::out_of_range("SIO2 PIO TX bounds");pos+=tx;}
-            if(cmd&0x20){if(!rx_block_||rx>rx_block_||dout.size()+rx_block_>rx_block_*rx_count_)throw std::out_of_range("SIO2 RX DMA bounds");dout.insert(dout.end(),rx_block_,0xff);}
-            else {if(out.size()+rx>4096)throw std::out_of_range("SIO2 PIO RX bounds");out.insert(out.end(),rx,0xff);}
+            const B* input=nullptr;
+            if(cmd&0x10){if(!tx_block_||tx>tx_block_||dp+tx_block_>dma_tx_.size())throw std::out_of_range("SIO2 TX DMA bounds");input=dma_tx_.data()+dp;dp+=tx_block_;}
+            else {if(pos+tx>tx_.size())throw std::out_of_range("SIO2 PIO TX bounds");input=tx_.data()+pos;pos+=tx;}
+            std::vector<B> response(rx,0xff);bool present=pad_reply(cmd,input,tx,response,rx);if(!present)std::fill(response.begin(),response.end(),0xff);all_connected&=present;
+            if(cmd&0x20){if(!rx_block_||rx>rx_block_||dout.size()+rx_block_>rx_block_*rx_count_)throw std::out_of_range("SIO2 RX DMA bounds");dout.insert(dout.end(),response.begin(),response.end());dout.insert(dout.end(),rx_block_-rx,0xff);}
+            else {if(out.size()+rx>4096)throw std::out_of_range("SIO2 PIO RX bounds");out.insert(out.end(),response.begin(),response.end());}
             any=true;
         }
         if(!any||pos!=tx_.size()||dp!=dma_tx_.size()||dout.size()!=rx_block_*rx_count_)throw std::out_of_range("SIO2 queue mismatch");
-        rx_=std::move(out);dma_rx_=std::move(dout);tx_.clear();dma_tx_.clear();tx_block_=rx_block_=rx_count_=0;read_pos_=0;stat_=0x1d100;istat_|=3;
+        rx_=std::move(out);dma_rx_=std::move(dout);tx_.clear();dma_tx_.clear();tx_block_=rx_block_=rx_count_=0;read_pos_=0;stat_=all_connected?0x1100:0x1d100;istat_|=3;
     }
 public:
+    void set_pad(bool connected,std::uint16_t buttons=0,std::array<B,4> sticks={128,128,128,128}){if(connected_!=connected){config_=analog_=false;motors_.fill(255);}connected_=connected;buttons_=buttons;sticks_=sticks;}
+    std::uint64_t pad_polls()const{return polls_;}
     void dma_input(const B* src,unsigned block,unsigned count){
         if(!block||!count||std::uint64_t(block)*count>4096||tx_block_)throw std::out_of_range("SIO2 DMA input");
         dma_tx_.assign(src,src+block*count);tx_block_=block;

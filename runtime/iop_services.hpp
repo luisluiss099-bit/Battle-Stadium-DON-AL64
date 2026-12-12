@@ -20,6 +20,7 @@ class IopServices {
     std::map<U,U> allocations_;
     std::vector<std::uint8_t> reply_;
     std::optional<IopMachine> machine_;
+    bool pad_connected_=false;std::uint16_t pad_buttons_=0;
     std::map<U,U> resident_modules_;
     U next_module_id_=32,timer_phase_=0;
     static constexpr U module_stack_base=0x1c0000;
@@ -27,6 +28,8 @@ class IopServices {
     bool release(U addr);
 public:
     explicit IopServices(std::shared_ptr<const IsoDisc> disc={}):disc_(std::move(disc)){}
+    void set_pad(bool connected,std::uint16_t buttons=0){pad_connected_=connected;pad_buttons_=buttons;if(machine_)machine_->set_pad(connected,buttons);}
+    std::uint64_t pad_polls()const{return machine_?machine_->pad_polls():0;}
     void start(EeMemory& ee);
     std::optional<U> submit(EeMemory& ee,U descriptors,U count);
     bool completed(U id)const{return id&&id<=last_dma_;}

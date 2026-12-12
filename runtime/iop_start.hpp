@@ -107,6 +107,8 @@ class IopMachine {
     bool mapped(U addr,U n)const{for(auto& [base,end]:images)if(addr>=base&&std::uint64_t(addr)+n<=end)return true;return false;}
 public:
     explicit IopMachine(U bottom=0x1c0000):sync(bottom,0x1f0000,0,0),stack_bottom(bottom){}
+    void set_pad(bool connected,std::uint16_t buttons=0){sio2.set_pad(connected,buttons);}
+    std::uint64_t pad_polls()const{return sio2.pad_polls();}
     bool delay_ready=false;
     bool delayed_worker_ready()const{return delay_ready;}
     bool alarm_pending()const{return intr_enabled&&!irq_saved&&alarm_due();}

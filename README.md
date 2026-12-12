@@ -190,3 +190,7 @@ Nearest-neighbor direct-color texture sampling supports UV and perspective STQ c
 ### Initial PSMT4 palette sampling
 
 Original disc at iteration 523,843,544 requested TEX0 0x20057b859540abc0 (PSMT4, 32x64, CSM1 RGBA32 CLUT, CSA 0, CLD 1). Added independent nibble-address computation from GS hardware layout, packed 4-bit uploads, and the bounded matching 16-entry palette lookup. All 14 CTest suites and 5 Python tests pass locally. Other CLUT formats and cache semantics, indexed 8-bit, and original scanout are not yet verified. No third-party source files or game data included. Layout reference: https://gist.github.com/tellowkrinkle/bd6c6e1735cf5e03110ec57ddeea43a9 .
+
+### Initial controller protocol
+
+Independent single-port SIO2 pad responses (digital/analog, active-low button bits, configuration and query commands), with host input API retained across resident module load. Local original ISO test enables the first pad and injects Circle at 600M and 700M iterations. At 800M the SIO2 endpoint has answered 158 pad queries, but both the displayed warning and final CPU state remain unchanged. End-to-end controller delivery is not verified. The 640x448 framebuffer remains the same original memory-card warning, and 145,280 mixed frames are silent. All 14 CTest and five Python suites pass locally. No game assets or third-party source committed. Reference: https://psi-rockin.github.io/ps2tek/ .

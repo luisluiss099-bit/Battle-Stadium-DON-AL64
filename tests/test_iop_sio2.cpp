@@ -21,5 +21,14 @@ int main(){
     s.write(0x1f808268,0x201,4);
     auto out=s.take_dma_output();check(out.size()==288&&std::all_of(out.begin(),out.end(),[](auto b){return b==0xff;})&&s.pending_irq());
     check(s.take_dma_output().empty());
+    IopSio2 pad;pad.set_pad(true,0x4000);
+    auto poll=[&](std::initializer_list<std::uint8_t> cmd){pad.write(0x1f808268,0xc,4);pad.write(0x1f808200,(unsigned(cmd.size())<<8)|(unsigned(cmd.size())<<18)|0x40,4);for(auto b:cmd)pad.write(0x1f808260,b,1);pad.write(0x1f808268,0x201,4);std::vector<std::uint8_t> r;for(unsigned i=0;i<cmd.size();++i)r.push_back(pad.read(0x1f808264,1));return r;};
+    auto r=poll({1,0x42,0,0,0});check(r==std::vector<std::uint8_t>({255,0x41,0x5a,255,0xbf})&&pad.read(0x1f80826c,4)==0x1100);
+    r=poll({1,0x43,0,1,0});check(r[1]==0x41);
+    r=poll({1,0x45,0,0,0,0,0,0,0});check(r[1]==0xf3&&r[3]==3);
+    r=poll({1,0x44,0,1,3,0,0,0,0});check(r[1]==0xf3);
+    r=poll({1,0x43,0,0,0,0,0,0,0});check(r[1]==0xf3);
+    pad.set_pad(true,0x2000,{10,20,30,40});r=poll({1,0x42,0,0,0,0,0,0,0});check(r==std::vector<std::uint8_t>({255,0x73,0x5a,255,0xdf,10,20,30,40}));
+    r=poll({0x81,0x42,0,0,0});check(r[1]==255&&pad.read(0x1f80826c,4)==0x1d100);
     std::cout<<"SIO2 disconnected PIO, IRQ and bounds passed\n";
 }
