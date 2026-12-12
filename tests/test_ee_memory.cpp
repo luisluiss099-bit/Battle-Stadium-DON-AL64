@@ -44,7 +44,7 @@ int main(){
     require(image.memory.read32(0x10001810)==0,"Timer 3 reset");
     image.memory.write(0x10001810,bytes,4);
     require(image.memory.read32(0x10001810)==3,"Timer 3 disabled configuration");
-    bytes[0]=0x80;rejected([&]{image.memory.write(0x10001810,bytes,4);});
-    rejected([&]{image.memory.read32(0x10001800);});
+    bytes[0]=0x84;rejected([&]{image.memory.write(0x10001810,bytes,4);});
+    require(image.memory.read32(0x10001800)==0,"Timer 3 count reset");
     std::cout<<"EE memory and ELF loader checks passed\n";
 }

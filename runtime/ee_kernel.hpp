@@ -24,6 +24,10 @@ struct EeKernel {
     std::uint64_t next_ticket=1;
     static constexpr std::uint32_t syscall_table=0x00070000u;
     std::array<std::uint32_t,512> syscall_handlers{};
+    struct IrqHandler {std::uint32_t pc=0,arg=0;};
+    std::array<IrqHandler,15> irq_handlers{};
+    bool irq_active=false;
+    EeCpu irq_saved{};
     bool custom_active=false;
     std::uint32_t custom_return_pc=0;
     EeReg custom_ra{};

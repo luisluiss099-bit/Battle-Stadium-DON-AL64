@@ -3,7 +3,7 @@ namespace al64 {
 namespace {
 using U32=std::uint32_t;using U64=std::uint64_t;
 constexpr U32 auto_address=0xffffffffu;
-constexpr U32 custom_return=0xfffffff0u;
+constexpr U32 custom_return=0xfffffff0u,irq_return=0xffffffe0u;
 constexpr U32 ram_end=static_cast<U32>(ee_ram_size);
 bool in_ram(U32 a,U32 n){return U64(a)+n<=ram_end;}
 bool valid_handler(const EeKernel& k,U32 address){
@@ -52,6 +52,7 @@ U32 pick_waiter(const EeKernel& k,U32 sem){
 }
 const char* syscall_name(std::uint32_t id){
     switch(id){
+    case 0x10:return "AddIntcHandler";case 0x11:return "RemoveIntcHandler";case 0x14:return "EnableIntc";case 0x15:return "DisableIntc";
     case 0x20:return "CreateThread";case 0x21:return "DeleteThread";case 0x22:return "StartThread";
     case 0x23:return "ExitThread";case 0x2b:return "RotateThreadReadyQueue";case 0x29:return "ChangeThreadPriority";case 0x2f:return "GetThreadId";
     case 0x3c:return "SetupThread";case 0x3d:return "SetupHeap";
@@ -68,11 +69,23 @@ StepResult kernel_step(EeKernel& k,EeCpu& c,EeMemory& m){
         c.pc=k.custom_return_pc;c.gpr[31]=k.custom_ra;k.custom_active=false;
         return {Stop::none,c.pc,0};
     }
+    if(k.irq_active&&c.pc==irq_return&&!c.delay){c=k.irq_saved;k.irq_active=false;return {Stop::none,c.pc,0};}
+    m.timers().tick();
+    const auto pending=m.timers().pending();
+    if(pending&&!c.delay&&!k.custom_active&&!k.irq_active&&
+        (c.cop0_status&0x10401u)==0x10401u&&!(c.cop0_status&6)){
+        U32 cause=0;while(cause<15&&!(pending&(1u<<cause)))++cause;
+        if(cause>=15||!k.irq_handlers[cause].pc)return {Stop::interrupt_pending,c.pc,0};
+        k.irq_saved=c;k.irq_active=true;m.timers().acknowledge(cause);
+        c.cop0_status|=2;c.gpr[4].lo=cause;c.gpr[5].lo=k.irq_handlers[cause].arg;
+        c.gpr[6].lo=0;c.gpr[31].lo=irq_return;c.pc=k.irq_handlers[cause].pc;
+        return {Stop::none,c.pc,0};
+    }
     return step(c,m);
 }
 KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     // A call in a delay slot needs exception/BD semantics that are not modelled.
-    if(c.delay||k.custom_active)return KernelResult::unsupported;
+    if(c.delay||k.custom_active||k.irq_active)return KernelResult::unsupported;
     try{
         if((m.read32(c.pc)&0xfc00003fu)!=0x0000000cu)return KernelResult::invalid;
     }catch(const std::exception&){return KernelResult::invalid;}
@@ -90,6 +103,16 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     }
     U32 result=0;
     switch(id){
+    case 0x10:
+        if(a>=k.irq_handlers.size()||!valid_handler(k,b)||(d!=0&&d!=0xffffffffu)||k.irq_handlers[a].pc)
+            return KernelResult::unsupported;
+        k.irq_handlers[a]={b,e};result=a+1;break;
+    case 0x11:
+        if(a>=k.irq_handlers.size()||b!=a+1||!k.irq_handlers[a].pc)return KernelResult::invalid;
+        k.irq_handlers[a]={};result=b;break;
+    case 0x14:case 0x15:
+        if(a>=15)return KernelResult::invalid;
+        result=m.timers().enable(a,id==0x14)?1:0;break;
     case 0x74:
         if(!k.thread_ready||a>=k.syscall_handlers.size()||a==0x74||!valid_handler(k,b))
             return KernelResult::unsupported;

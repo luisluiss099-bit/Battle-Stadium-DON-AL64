@@ -22,7 +22,7 @@ public final class MainActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         int p=(int)(16*getResources().getDisplayMetrics().density);root.setPadding(p,p,p,p);
         TextView heading=new TextView(this);heading.setText("Battle Stadium D.O.N AL64");heading.setTextSize(22);heading.setTypeface(null,Typeface.BOLD);root.addView(heading);
-        TextView info=new TextView(this);info.setText("v0.0.13 • Diagnóstico ARM64\nNão é um jogo jogável. Selecione sua ISO PS2 original descompactada ou o ELF SLPS_256.75. Processamento local, sem envio de arquivos.");root.addView(info);
+        TextView info=new TextView(this);info.setText("v0.0.14 • Diagnóstico ARM64\nNão é um jogo jogável. Selecione sua ISO PS2 original descompactada ou o ELF SLPS_256.75. Processamento local, sem envio de arquivos.");root.addView(info);
         choose=new Button(this);choose.setText("Selecionar ISO / ELF");root.addView(choose);
         choose.setOnClickListener(new View.OnClickListener(){public void onClick(View v){if(!busy){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,1);}}});
         Button copy=new Button(this);copy.setText("Copiar log");root.addView(copy);

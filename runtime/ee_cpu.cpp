@@ -91,6 +91,21 @@ StepResult step(EeCpu& c,EeMemory& m){
             else if(rt==0x19)c.sa_bits=U32((a^imm)&7)*16;
             else return stop(Stop::unsupported);
             break;
+        case 16:
+            if((w&0x7ff)==0&&(rd==12||rd==14||rd==30)){
+                auto& value=rd==12?c.cop0_status:rd==14?c.cop0_epc:c.cop0_error_epc;
+                if(rs==0)put(rt,sx32(value));
+                else if(rs==4)value=U32(b);
+                else return stop(Stop::unsupported);
+            }else if(w==0x42000038u)c.cop0_status|=0x10000u;
+            else if(w==0x42000039u)c.cop0_status&=~0x10000u;
+            else if(w==0x42000018u){
+                if(c.delay||!(c.cop0_status&6))return stop(Stop::unsupported);
+                if(c.cop0_status&4){c.pc=c.cop0_error_epc;c.cop0_status&=~4u;}
+                else{c.pc=c.cop0_epc;c.cop0_status&=~2u;}
+                return stop(Stop::none);
+            }else return stop(Stop::unsupported);
+            break;
         case 17:
             if(rs==16){
                 const U32 x=c.fpr[rd],y=c.fpr[rt];U32 result=0;

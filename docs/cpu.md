@@ -54,3 +54,7 @@ REGIMM BLTZ/BGEZ/BLTZL/BGEZL and delay-slot tests. Host probe is exported as a C
 ## v0.0.13
 
 64-bit immediate shifts and packed register copies, aligned LQ (unaligned accesses still stop), synthetic register/quadword round-trip tests. Host probe budget increased to 5 million. No timing or BIOS fidelity claim.
+
+## v0.0.14
+
+EE timers count one modeled bus clock per two reference instructions, clock divisors 1/16/256, count/compare/overflow and write-one-to-clear flags. INTC pending/mask, single handler per cause, basic CP0 status/EPC and ERET. Callback saves/restores reference CPU context; dispatch only outside delay slots and guest syscall handlers. This HLE path is not BIOS accurate and stops at nested syscalls, unhandled IRQs and gated/HBLANK timer modes. Documentation reference: https://psi-rockin.github.io/ps2tek/ (EE Timers, COP0, INTC and syscall ABI). No real-time performance claim.
