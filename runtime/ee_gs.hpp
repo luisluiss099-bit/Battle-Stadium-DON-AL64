@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <stdexcept>
 namespace al64 {
-// Bounded GS software sprite rasterizer and privileged control state.
+// Bounded GS software sprite and untextured triangle rasterizer; not cycle accurate.
 class EeGs {
     using U=std::uint32_t;using Q=std::uint64_t;
     std::array<Q,15> display_{};
@@ -15,6 +15,9 @@ class EeGs {
     std::vector<U> vram_=std::vector<U>(1u<<20,0);
     std::array<Q,128> regs_{};
     Q vertex_=0;bool have_vertex_=false;
+    struct Vertex {Q xyz;U rgba;};
+    std::array<Vertex,3> triangle_{};unsigned triangle_count_=0;
+    Q primitive()const{return (regs_[0x1a]&1)?regs_[0]:(regs_[0]&7)|(regs_[0x1b]&0x7f8);}
     static U pixel_address(U base,U bw,U x,U y,bool z){
         U bx=(x>>3)&7,by=(y>>3)&3;
         U block=(bx&1)|((by&1)<<1)|((bx&2)<<1)|((by&2)<<2)|((bx&4)<<2);
@@ -41,10 +44,53 @@ class EeGs {
             if(!(zbuf&(1ULL<<32)))vram_[zi]=(vram_[zi]&~zmask)|depth;
         }
     }
+    // Approximate pixel-center/top-left rasterization in 12.4 fixed point.
+    // Only untextured, nonblended triangles with the existing supported Z formats.
+    void triangle(){
+        const Q prim=primitive();
+        if((prim&7)!=3||(prim&0xf0))throw std::out_of_range("unsupported GS triangle attributes");
+        const U ctx=(prim>>9)&1;const Q frame=regs_[0x4c+ctx],zbuf=regs_[0x4e+ctx],off=regs_[0x18+ctx],sc=regs_[0x40+ctx],test=regs_[0x47+ctx];
+        const U bw=(frame>>16)&63,fmt=(frame>>24)&63,zfmt=(zbuf>>24)&15;
+        if(!bw||fmt>1||(zfmt>1&&(!(zbuf&(1ULL<<32))||((test>>17)&3)!=1))||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS triangle format/test");
+        struct P{int x,y;U z,c;};
+        std::array<P,3> v{};
+        for(unsigned i=0;i<3;++i){const auto& t=triangle_[i];v[i]={int(t.xyz&65535)-int(off&65535),int((t.xyz>>16)&65535)-int((off>>32)&65535),U(t.xyz>>32),t.rgba};}
+        const U flat=v[2].c;
+        auto edge=[](const P& a,const P& b,int x,int y){return std::int64_t(b.x-a.x)*(y-a.y)-std::int64_t(b.y-a.y)*(x-a.x);};
+        auto area=edge(v[0],v[1],v[2].x,v[2].y);
+        if(!area)return;
+        if(area<0){std::swap(v[1],v[2]);area=-area;}
+        auto top_left=[](const P& a,const P& b){return b.y<a.y||(b.y==a.y&&b.x>a.x);};
+        const bool tl0=top_left(v[1],v[2]),tl1=top_left(v[2],v[0]),tl2=top_left(v[0],v[1]);
+        // Bounds are deliberately conservative; exact coverage is decided by edge tests.
+        const int x0=std::max(int(sc&2047),std::min({v[0].x,v[1].x,v[2].x})/16-1);
+        const int x1=std::min(int((sc>>16)&2047),std::max({v[0].x,v[1].x,v[2].x})/16+1);
+        const int y0=std::max(int((sc>>32)&2047),std::min({v[0].y,v[1].y,v[2].y})/16-1);
+        const int y1=std::min(int((sc>>48)&2047),std::max({v[0].y,v[1].y,v[2].y})/16+1);
+        const U mask=U(frame>>32)|(fmt==1?0xff000000u:0),zmask=zfmt==1?0xffffffu:0xffffffffu,zt=(test>>17)&3;
+        if(!zt)return;
+        for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x){
+            const int px=x*16+8,py=y*16+8;
+            const auto a=edge(v[1],v[2],px,py),b=edge(v[2],v[0],px,py),c=edge(v[0],v[1],px,py);
+            if(a<0||b<0||c<0||(!a&&!tl0)||(!b&&!tl1)||(!c&&!tl2))continue;
+            auto mix=[&](U i,U j,U k){const double val=(double(a)*i+double(b)*j+double(c)*k)/double(area);return U(std::max(0.0,std::min(4294967295.0,val)));};
+            const U depth=mix(v[0].z,v[1].z,v[2].z)&zmask;
+            const U zi=pixel_address(zbuf&511,bw,x,y,true),fi=pixel_address(frame&511,bw,x,y,false);
+            const U old=zt>1?vram_[zi]&zmask:0;
+            if((zt==2&&depth<old)||(zt==3&&depth<=old))continue;
+            U color=flat;
+            if(prim&8){color=0;for(unsigned sh=0;sh<32;sh+=8)color|=(mix((v[0].c>>sh)&255,(v[1].c>>sh)&255,(v[2].c>>sh)&255)&255)<<sh;}
+            vram_[fi]=(vram_[fi]&mask)|(color&~mask);
+            if(!(zbuf&(1ULL<<32)))vram_[zi]=(vram_[zi]&~zmask)|depth;
+        }
+    }
     void ad(U reg,Q value){
         switch(reg){
-        case 0:regs_[0]=value;have_vertex_=false;return;
-        case 5:if(!have_vertex_){vertex_=value;have_vertex_=true;}else{sprite(vertex_,value);have_vertex_=false;}return;
+        case 0:regs_[0]=value;have_vertex_=false;triangle_count_=0;return;
+        case 5:
+            if((primitive()&7)==3){triangle_[triangle_count_++]={value,U(regs_[1])};if(triangle_count_==3){triangle();triangle_count_=0;}return;}
+            if((primitive()&7)!=6)throw std::out_of_range("unsupported GS primitive");
+            if(!have_vertex_){vertex_=value;have_vertex_=true;}else{sprite(vertex_,value);have_vertex_=false;}return;
         case 1:case 0x18:case 0x19:case 0x1a:case 0x1b:case 0x3b:case 0x40:case 0x41:case 0x42:case 0x43:case 0x45:case 0x46:case 0x47:case 0x48:case 0x4c:case 0x4d:case 0x4e:case 0x4f:regs_[reg]=value;return;
         case 0x61:csr_|=2;return;
         case 0x7f:return;
@@ -60,11 +106,17 @@ class EeGs {
             if(tag&(1ULL<<46))ad(0,(tag>>47)&2047);
             for(unsigned l=0;l<loops;++l)for(unsigned r=0;r<nreg;++r,++i){
                 U code=(desc>>(4*r))&15;Q value=le64(p+i*16);
-                if(code==14)ad(le64(p+i*16+8)&255,value);else if(code==15){}else throw std::out_of_range("unsupported packed GIF descriptor");
+                const Q hi=le64(p+i*16+8);
+                if(code==14)ad(hi&255,value);
+                else if(code==15){}
+                else if(code==0)ad(0,value&2047);
+                else if(code==1)ad(1,(value&255)|(((value>>32)&255)<<8)|((hi&255)<<16)|(((hi>>32)&255)<<24));
+                else if(code==5){if(hi&(1ULL<<47))throw std::out_of_range("packed XYZ2 ADC unsupported");ad(5,(value&65535)|(((value>>32)&65535)<<16)|((hi&0xffffffffULL)<<32));}
+                else throw std::out_of_range("unsupported packed GIF descriptor");
             }
             eop=(tag&0x8000)!=0;
         }
-        if(!eop||have_vertex_)throw std::out_of_range("incomplete GIF packet");
+        if(!eop||have_vertex_||triangle_count_)throw std::out_of_range("incomplete GIF packet");
     }
 public:
     void gif_packet(const std::uint8_t* p,std::size_t qwc){EeGs next=*this;next.parse(p,qwc);*this=std::move(next);}

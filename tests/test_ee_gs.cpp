@@ -14,5 +14,21 @@ int main(){
     p.back()=0;p[p.size()-8]=0x7e;bool rejected=false;try{m.gs().gif_packet(p.data(),p.size()/16);}catch(const std::out_of_range&){rejected=true;}check(rejected&&m.gs().framebuffer_pixel(0,1,3,3)==0x80402010);
     p.clear();pair((1ULL<<60)|0x8005,14);pair(0,0x42);pair(0x0a000001ULL|(1ULL<<32),0x4e);pair(0x80909090,1);pair(0,5);pair(16|(16ULL<<16),5);
     m.gs().gif_packet(p.data(),p.size()/16);check(m.gs().framebuffer_pixel(0,1,0,0)==0x80909090&&m.gs().framebuffer_pixel(0,1,1,0)==0x80402010);
-    std::cout<<"GS sprite and DMA checks passed\n";
+    // Untextured flat triangle, packed PRIM/RGBA/XYZ2, opposite winding.
+    EeGs g;p.clear();pair((1ULL<<60)|0x8005,14);pair(1ULL<<16,0x4c);pair(1|(1ULL<<32),0x4e);pair(1,0x1a);pair((7ULL<<16)|(7ULL<<48),0x40);pair(0x30000,0x47);
+    g.gif_packet(p.data(),p.size()/16);
+    auto packed_xyz=[&](U x,U y,U z=1){pair(Q(x*16)|(Q(y*16)<<32),z);};
+    p.clear();pair((1ULL<<60)|0x8001,0);pair(3,0);
+    pair((2ULL<<60)|0x8003,0x51);pair(0x10|(0x20ULL<<32),0x30|(0x80ULL<<32));packed_xyz(0,0);
+    pair(0x10|(0x20ULL<<32),0x30|(0x80ULL<<32));packed_xyz(0,4);
+    pair(0x10|(0x20ULL<<32),0x30|(0x80ULL<<32));packed_xyz(4,0);
+    g.gif_packet(p.data(),p.size()/16);
+    check(g.framebuffer_pixel(0,1,0,0)==0x80302010&&g.framebuffer_pixel(0,1,1,1)==0x80302010&&g.framebuffer_pixel(0,1,3,3)==0);
+    // Gouraud triangle, A+D path: three different vertex colors.
+    p.clear();pair((1ULL<<60)|0x8007,14);pair(3|8,0);pair(0x800000ff,1);pair(0,5);pair(0x8000ff00,1);pair(64,5);pair(0x80ff0000,1);pair(64ULL<<16,5);
+    g.gif_packet(p.data(),p.size()/16);
+    U color=g.framebuffer_pixel(0,1,0,0);check((color&255)>100&&((color>>8)&255)>0&&((color>>16)&255)>0&&(color>>24)==128);
+    // A textured triangle remains unsupported and rolls back all packet changes.
+    p[16]=0x13;rejected=false;try{g.gif_packet(p.data(),p.size()/16);}catch(const std::out_of_range&){rejected=true;}check(rejected&&g.framebuffer_pixel(0,1,0,0)==color);
+    std::cout<<"GS sprite, DMA and triangle checks passed\n";
 }
