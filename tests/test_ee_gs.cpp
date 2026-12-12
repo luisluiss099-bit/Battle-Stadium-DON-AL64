@@ -33,5 +33,19 @@ int main(){
     p.clear();pair((1ULL<<60)|0x8004,14);pair(0x123,0x08);pair(0x456,0x06);pair(0,0x49);pair(1,0x4a);g.gif_packet(p.data(),p.size()/16);
     check(g.drawing_register(8)==0x123&&g.drawing_register(6)==0x456&&g.drawing_register(0x4a)==1);
     p.clear();pair((1ULL<<60)|0x8004,14);pair(6,0);pair(0x00112233,1);pair(0,5);pair(16|(16ULL<<16),5);g.gif_packet(p.data(),p.size()/16);check(g.framebuffer_pixel(0,1,0,0)==0x80112233);
+    // STQ/RGBA/XYZF2 triangle fan, including ADC and alpha blending.
+    EeGs f;p.clear();pair((1ULL<<60)|0x800b,14);pair(1ULL<<16,0x4c);pair(1|(1ULL<<32),0x4e);pair(1,0x1a);pair((7ULL<<16)|(7ULL<<48),0x40);pair(0x30000,0x47);pair(0x44,0x42);pair(1,0x46);pair(6,0);pair(0x80202020,1);pair(0,5);pair(64|(64ULL<<16),5);
+    f.gif_packet(p.data(),p.size()/16);
+    p.clear();pair((3ULL<<60)|(1ULL<<46)|(0x45ULL<<47)|0x8004,0x412);
+    for(auto v:std::array<std::array<U,2>,4>{{{0,0},{4,0},{4,4},{0,4}}}){
+        pair(0x3f0000003f000000ULL,0x40000000);pair(0x60|(0x60ULL<<32),0x60|(0x40ULL<<32));
+        pair(Q(v[0]*16)|(Q(v[1]*16)<<32),(1ULL<<4)|(0x7fULL<<36));
+    }
+    f.gif_packet(p.data(),p.size()/16);
+    check(f.framebuffer_pixel(0,1,0,0)==0x40404040&&f.framebuffer_pixel(0,1,3,3)==0x40404040&&f.framebuffer_pixel(0,1,0,3)==0x40404040&&f.framebuffer_pixel(0,1,4,4)==0);
+    check(f.drawing_register(2)==0x3f0000003f000000ULL&&(f.drawing_register(1)>>32)==0x40000000&&f.drawing_register(0xa)==0x7f);
+    p.clear();pair((3ULL<<60)|(1ULL<<46)|(5ULL<<47)|0x8003,0x412);
+    for(auto v:std::array<std::array<U,2>,3>{{{0,0},{4,0},{4,4}}}){pair(0,0x3f800000);pair(0xff|(0xffULL<<32),0xff|(0x80ULL<<32));pair(Q(v[0]*16)|(Q(v[1]*16)<<32),1ULL<<47);}
+    f.gif_packet(p.data(),p.size()/16);check(f.framebuffer_pixel(0,1,3,0)==0x40404040);
     std::cout<<"GS sprite, DMA and triangle checks passed\n";
 }

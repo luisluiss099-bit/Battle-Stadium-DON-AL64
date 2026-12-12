@@ -16,6 +16,7 @@ class EeGs {
     std::vector<U> vram_=std::vector<U>(1u<<20,0);
     std::array<Q,128> regs_{};
     Q vertex_=0;bool have_vertex_=false;
+    U packed_q_=0x3f800000;
     struct Vertex {Q xyz;U rgba;};
     std::array<Vertex,3> triangle_{};unsigned triangle_count_=0;
     Q primitive()const{return (regs_[0x1a]&1)?regs_[0]:(regs_[0]&7)|(regs_[0x1b]&0x7f8);}
@@ -25,6 +26,17 @@ class EeGs {
         if(z)block^=24;
         U col=((y&6)<<3)|((x&6)<<1)|((y&1)<<1)|(x&1);
         return (base*2048+((y>>5)*bw+(x>>6))*2048+block*64+col)&0xfffff;
+    }
+    U blend(U color,U dest,U ctx,U fmt)const{
+        if((regs_[0x49]&1)&&!(color&0x80000000u))return color;
+        Q alpha=regs_[0x42 + ctx];unsigned a=alpha&3,b=(alpha>>2)&3,c=(alpha>>4)&3,d=(alpha>>6)&3;
+        if(a==3||b==3||c==3||d==3)throw std::out_of_range("reserved GS blend selector");
+        int factor=c==0?int(color>>24):c==1?(fmt==1?128:int(dest>>24)):int((alpha>>32)&255);
+        U out=color&0xff000000u;
+        for(unsigned sh=0;sh<24;sh+=8){int src=(color>>sh)&255,fb=(dest>>sh)&255;auto select=[&](unsigned k){return k==0?src:k==1?fb:0;};
+            int product=(select(a)-select(b))*factor;int v=(product>=0?product/128:-((-product+127)/128))+select(d);
+            if(regs_[0x46]&1)v=std::clamp(v,0,255);out|=(U(v)&255)<<sh;}
+        return out;
     }
     void sprite(Q a,Q b){
         Q prim=regs_[0];if(!(regs_[0x1a]&1))prim=(prim&7)|(regs_[0x1b]&0x7f8);
@@ -46,10 +58,10 @@ class EeGs {
         }
     }
     // Approximate pixel-center/top-left rasterization in 12.4 fixed point.
-    // Only untextured, nonblended triangles with the existing supported Z formats.
+    // Untextured triangle lists, strips and fans, with optional alpha blending.
     void triangle(){
         const Q prim=primitive();
-        if((prim&7)!=3||(prim&0xf0))throw std::out_of_range("unsupported GS triangle attributes");
+        if((prim&7)<3||(prim&7)>5||(prim&0xb0))throw std::out_of_range("unsupported GS triangle attributes");
         const U ctx=(prim>>9)&1;const Q frame=regs_[0x4c + ctx],zbuf=regs_[0x4e + ctx],off=regs_[0x18 + ctx],sc=regs_[0x40 + ctx],test=regs_[0x47 + ctx];
         const U bw=(frame>>16)&63,fmt=(frame>>24)&63,zfmt=(zbuf>>24)&15;
         if(!bw||fmt>1||(zfmt>1&&(!(zbuf&(1ULL<<32))||((test>>17)&3)!=1))||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS triangle format/test");
@@ -81,17 +93,26 @@ class EeGs {
             if((zt==2&&depth<old)||(zt==3&&depth<=old))continue;
             U color=flat;
             if(prim&8){color=0;for(unsigned sh=0;sh<32;sh+=8)color|=(mix((v[0].c>>sh)&255,(v[1].c>>sh)&255,(v[2].c>>sh)&255)&255)<<sh;}
+            if(prim&0x40)color=blend(color,vram_[fi],ctx,fmt);
             vram_[fi]=(vram_[fi]&mask)|((color|((regs_[0x4a + ctx]&1)?0x80000000u:0u))&~mask);
             if(!(zbuf&(1ULL<<32)))vram_[zi]=(vram_[zi]&~zmask)|depth;
         }
     }
+    void vertex(Q value,bool draw){
+        const auto p=primitive()&7;
+        if(p>=3&&p<=5){triangle_[triangle_count_++]={value,U(regs_[1])};if(triangle_count_==3){
+            if(draw)triangle();
+            if(p==3)triangle_count_=0;else{if(p==4)triangle_[0]=triangle_[1];triangle_[1]=triangle_[2];triangle_count_=2;}
+        }return;}
+        if(p!=6)throw std::out_of_range("unsupported GS primitive");
+        if(!have_vertex_){vertex_=value;have_vertex_=true;}else{if(draw)sprite(vertex_,value);have_vertex_=false;}
+    }
     void ad(U reg,Q value){
         switch(reg){
         case 0:regs_[0]=value;have_vertex_=false;triangle_count_=0;return;
-        case 5:
-            if((primitive()&7)==3){triangle_[triangle_count_++]={value,U(regs_[1])};if(triangle_count_==3){triangle();triangle_count_=0;}return;}
-            if((primitive()&7)!=6)throw std::out_of_range("unsupported GS primitive");
-            if(!have_vertex_){vertex_=value;have_vertex_=true;}else{sprite(vertex_,value);have_vertex_=false;}return;
+        case 4:case 0xc:regs_[0xa]=value>>56;vertex(value&0x00ffffffffffffffULL,reg==4);return;
+        case 5:case 0xd:vertex(value,reg==5);return;
+        case 2:case 3:case 0xa:regs_[reg]=value;return;
         // Store texture state even before texture sampling is supported.
         // Textured draw calls still reject explicitly.
         case 0x06:case 0x07:case 0x08:case 0x09:case 0x14:case 0x15:case 0x16:case 0x17:
@@ -109,6 +130,7 @@ class EeGs {
         while(i<qwc){Q tag=le64(p+16*i),desc=le64(p+16*i+8);++i;
             unsigned loops=tag&32767,nreg=(tag>>60)&15;if(!nreg)nreg=16;
             if(((tag>>58)&3)||std::size_t(loops)*nreg>qwc-i)throw std::out_of_range("unsupported/truncated GIF packet");
+            packed_q_=0x3f800000;
             if(tag&(1ULL<<46))ad(0,(tag>>47)&2047);
             for(unsigned l=0;l<loops;++l)for(unsigned r=0;r<nreg;++r,++i){
                 U code=(desc>>(4*r))&15;Q value=le64(p+i*16);
@@ -116,13 +138,17 @@ class EeGs {
                 if(code==14)ad(hi&255,value);
                 else if(code==15){}
                 else if(code==0)ad(0,value&2047);
-                else if(code==1)ad(1,(value&255)|(((value>>32)&255)<<8)|((hi&255)<<16)|(((hi>>32)&255)<<24));
-                else if(code==5){if(hi&(1ULL<<47))throw std::out_of_range("packed XYZ2 ADC unsupported");ad(5,(value&65535)|(((value>>32)&65535)<<16)|((hi&0xffffffffULL)<<32));}
-                else throw std::out_of_range("unsupported packed GIF descriptor");
+                else if(code==1)ad(1,(value&255)|(((value>>32)&255)<<8)|((hi&255)<<16)|(((hi>>32)&255)<<24)|(Q(packed_q_)<<32));
+                else if(code==2){ad(2,value);packed_q_=U(hi);}
+                else if(code==3)ad(3,(value&0x3fff)|(((value>>32)&0x3fff)<<16));
+                else if(code==4||code==0xc){Q xyz=(value&65535)|(((value>>32)&65535)<<16)|(((hi>>4)&0xffffff)<<32)|(((hi>>36)&255)<<56);ad((code==0xc||(hi&(1ULL<<47)))?0xc:4,xyz);}
+                else if(code==5||code==0xd)ad((code==0xd||(hi&(1ULL<<47)))?0xd:5,(value&65535)|(((value>>32)&65535)<<16)|((hi&0xffffffffULL)<<32));
+                else if(code>=6&&code<=9)ad(code,value);
+                else throw std::out_of_range("unsupported packed GIF descriptor "+std::to_string(code)+" tag "+std::to_string(tag)+" desc "+std::to_string(desc)+" value "+std::to_string(value)+" hi "+std::to_string(hi));
             }
             eop=(tag&0x8000)!=0;
         }
-        if(!eop||have_vertex_||triangle_count_)throw std::out_of_range("incomplete GIF packet");
+        if(!eop||have_vertex_||((primitive()&7)==3&&triangle_count_))throw std::out_of_range("incomplete GIF packet");
     }
 public:
     void gif_packet(const std::uint8_t* p,std::size_t qwc){EeGs next=*this;next.parse(p,qwc);*this=std::move(next);}

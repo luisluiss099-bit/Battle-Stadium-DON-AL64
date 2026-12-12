@@ -154,3 +154,7 @@ Implemented approximate extended finite EE floating-point arithmetic (including 
 ### Initial VU1 micro execution
 
 Added a bounded synchronous VU1 micro interpreter (integer/vector memory ops, basic FMAC arithmetic and conversions, TOP/ITOP, branch and E delay slots, and XGKICK packet forwarding). Original disc entered MSCALF and reached XGKICK at micro PC 42 after implementing ISWR. The complete original graphics submission is not verified; timing, MAC/CLIP flags, Q/P and remaining instructions are incomplete. Synthetic tests cover branch/E delay slots and XGKICK forwarding. No playable release or game assets. Technical reference: https://psi-rockin.github.io/ps2tek/ .
+
+### First original VU1 graphics submissions
+
+GS accepts PACKED STQ/UV/XYZF2 and ADC/no-draw vertex kicks, untextured triangle fans/strips and triangle alpha blending. Local original ISO now passes the initial MSCALF/XGKICK packet and reaches 307,363,200 runtime iterations, stopping at EE PC 0x2d3e60 with unsupported GS sprite format/test. All 14 CTest and five Python tests pass locally, including synthetic fan, blend and ADC checks. No original frame displayed; 50,403 mixed audio frames remain silent. Rendering/flags/timing remain approximate; textures, Android gameplay, controls and static recompilation remain incomplete. No game data committed. References: https://psi-rockin.github.io/ps2tek/ and https://israpps.github.io/ps2sdk/gif__tags_8h.html .
