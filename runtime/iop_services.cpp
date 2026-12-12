@@ -16,22 +16,9 @@ void IopServices::start(EeMemory& ee){
     ee.sif().iop_publish(mailbox,0x20000);
 }
 U IopServices::allocate(U size,U mode,U requested){
-    if(!size||size>heap_end-heap_start||mode>2)return 0;
-    size=(size+15)&~15u;U addr=heap_start;
-    if(mode==0){
-        for(const auto& [base,len]:allocations_){if(Q(addr)+size<=base)break;addr=base+len;}
-    }else if(mode==1){
-        U top=heap_end;
-        for(auto it=allocations_.rbegin();it!=allocations_.rend();++it){
-            if(top>=it->first+it->second+size)break;top=it->first;
-        }
-        if(top<heap_start+size)return 0;addr=top-size;
-    }else{addr=requested;if(addr&15)return 0;}
-    if(addr<heap_start||!range(addr,size,heap_end))return 0;
-    for(const auto& [base,len]:allocations_)if(Q(addr)<Q(base)+len&&Q(base)<Q(addr)+size)return 0;
-    allocations_.emplace(addr,size);std::fill_n(ram_.begin()+addr,size,0);return addr;
+    return iop_allocate(allocations_,ram_,size,mode,requested);
 }
-bool IopServices::release(U addr){return !(machine_&&addr==module_stack_base)&&!resident_modules_.count(addr)&&allocations_.erase(addr)==1;}
+bool IopServices::release(U addr){return !(machine_&&(addr==module_stack_base||machine_->owns_allocation(addr)))&&!resident_modules_.count(addr)&&allocations_.erase(addr)==1;}
 bool IopServices::read_sectors(U lba,U count,U destination){
     if(!disc_||!count||Q(count)*2048>heap_end||!range(destination,count*2048,heap_end))return false;
     Bytes data(std::size_t(count)*2048);try{disc_->read_sectors(lba,count,data.data());}catch(const std::exception&){return false;}
@@ -185,7 +172,7 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
                 for(const auto& [p,len]:alloc){if(Q(base)+size<=p)break;base=p+len;}
                 if(Q(base)+size>module_stack_base)throw std::runtime_error("IOP module heap exhausted");
                 alloc.emplace(base,size);
-                auto image=relocate_irx(raw,base);machine.set_sif_initialized(rpc_ready_);auto startup=machine.load(image,ram,args);
+                auto image=relocate_irx(raw,base);machine.set_sif_initialized(rpc_ready_);auto startup=machine.load(image,ram,args,100000,&alloc);
                 if(startup.clean_duplicate_exit&&machine_){
                     // Only duplicate export registration and balanced IRQ suspension ran,
                     // no other thread ran,
@@ -204,10 +191,10 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
                 }
             }catch(const std::exception& e){last_error_=e.what();return {};}
         }else if(dynamic){
-            auto machine=*machine_;auto ram=ram_;
-            auto bytes=machine.invoke(server,fno,data,send,n,ram,last_error_);if(!bytes){last_error_+=" server="+std::to_string(server)+" fno="+std::to_string(fno)+" send="+std::to_string(send)+" recv="+std::to_string(n);return {};}
+            auto machine=*machine_;auto ram=ram_;auto alloc=allocations_;
+            auto bytes=machine.invoke(server,fno,data,send,n,ram,last_error_,&alloc);if(!bytes){last_error_+=" server="+std::to_string(server)+" fno="+std::to_string(fno)+" send="+std::to_string(send)+" recv="+std::to_string(n);return {};}
             if(!machine.flush_dma(ee)){last_error_="SIF0 receive chain not armed";return {};}
-            result=std::move(*bytes);machine_=std::move(machine);ram_=std::move(ram);
+            result=std::move(*bytes);machine_=std::move(machine);ram_=std::move(ram);allocations_=std::move(alloc);
         }else return {};
         if(n)ee.write(recv,result.data(),n);
         response.resize(64);put(response,0,64);put(response,8,0x80000008u);
@@ -222,10 +209,10 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
 }
 bool IopServices::on_vblank(EeMemory& ee,unsigned end){
     if(!machine_||!machine_->has_vblank(end))return true;
-    auto machine=*machine_;auto ram=ram_;
-    if(!machine.on_vblank(end,ram,last_error_))return false;
+    auto machine=*machine_;auto ram=ram_;auto alloc=allocations_;
+    if(!machine.on_vblank(end,ram,last_error_,&alloc))return false;
     if(!machine.flush_dma(ee)){last_error_="SIF0 receive chain not armed";return false;}
-    machine_=std::move(machine);ram_=std::move(ram);return true;
+    machine_=std::move(machine);ram_=std::move(ram);allocations_=std::move(alloc);return true;
 }
 bool IopServices::deliver(EeMemory& ee){
     if(reboot_ticks_&&!--reboot_ticks_)ee.sif().iop_publish(mailbox,0x70000);

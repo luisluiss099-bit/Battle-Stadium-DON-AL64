@@ -5,6 +5,8 @@
 #include "ee_memory.hpp"
 #include "iop_sio2.hpp"
 #include "iop_spu2.hpp"
+#include "iop_heap.hpp"
+#include <set>
 #include <optional>
 #include <cstring>
 #include <cstdlib>
@@ -52,6 +54,7 @@ class IopMachine {
     std::map<U,DriverCall> driver_calls;
     static constexpr U driver_return=0xffffffd0u;
     std::map<U,IopImport> imports;
+    std::set<U> guest_allocations;
     std::map<std::string,Library> libraries;
     std::vector<std::pair<U,U>> images;
     struct DmaWrite {U dest;std::vector<B> bytes;};
@@ -62,18 +65,19 @@ class IopMachine {
     bool mapped(U addr,U n)const{for(auto& [base,end]:images)if(addr>=base&&std::uint64_t(addr)+n<=end)return true;return false;}
 public:
     explicit IopMachine(U bottom=0x1c0000):sync(bottom,0x1f0000,0,0),stack_bottom(bottom){}
+    bool owns_allocation(U addr)const{return guest_allocations.count(addr)!=0;}
     const std::string& debug_log()const{return debug_log_;}
     bool has_vblank(unsigned end)const{return sync.has_vblank(end)||std::any_of(vblank_handlers.begin(),vblank_handlers.end(),[&](const auto& h){return h.end==end;});}
-    bool on_vblank(unsigned end,std::vector<B>& ram,std::string& error){
+    bool on_vblank(unsigned end,std::vector<B>& ram,std::string& error,IopAllocations* heap=nullptr){
         if(!intr_enabled||irq_saved||active_rpc){error="IOP VBLANK while busy";return false;}
         auto handlers=vblank_handlers;
         for(auto& h:handlers){if(h.end!=end)continue;
             auto& c=sync.cpu();irq_saved=c;irq_thread=sync.current;external_irq=true;
             c={};c.pc=h.pc;c.r[4]=h.arg;c.r[28]=h.gp;c.r[29]=0x1f8000;c.r[31]=irq_return;
-            auto r=run(ram);if(r.stop!=IopStartResult::Stop::irq_done){error="IOP VBLANK handler: "+r.detail;return false;}
+            auto r=run(ram,100000,nullptr,heap);if(r.stop!=IopStartResult::Stop::irq_done){error="IOP VBLANK handler: "+r.detail;return false;}
         }
         sync.signal_vblank(end);
-        auto r=run(ram);if(r.stop!=IopStartResult::Stop::quiescent&&r.stop!=IopStartResult::Stop::returned){error="IOP VBLANK worker stop="+std::to_string(int(r.stop))+" pc="+std::to_string(r.pc)+" "+r.detail;return false;}return true;
+        auto r=run(ram,100000,nullptr,heap);if(r.stop!=IopStartResult::Stop::quiescent&&r.stop!=IopStartResult::Stop::returned){error="IOP VBLANK worker stop="+std::to_string(int(r.stop))+" pc="+std::to_string(r.pc)+" "+r.detail;return false;}return true;
     }
     // Commit the staged ordinary SIF0 data writes only after a guest run succeeds.
     // No command/IRQ attributes are supported here; the receive chain stays armed.
@@ -91,18 +95,18 @@ public:
     struct RpcBinding {U server,buffer;};
     std::optional<RpcBinding> binding(U sid)const{for(const auto& [addr,srv]:servers)if(srv.sid==sid)return RpcBinding{addr,srv.buf};return {};}
     std::optional<RpcBinding> server_binding(U addr)const{auto it=servers.find(addr);if(it==servers.end())return {};return RpcBinding{addr,it->second.buf};}
-    std::optional<std::vector<B>> invoke(U server,U fno,const std::vector<B>& data,U send,U receive,std::vector<B>& ram,std::string& error){
+    std::optional<std::vector<B>> invoke(U server,U fno,const std::vector<B>& data,U send,U receive,std::vector<B>& ram,std::string& error,IopAllocations* heap=nullptr){
         auto it=servers.find(server);
         if(it==servers.end()||active_rpc||send>data.size()||send>65536||receive>65536||!mapped(it->second.buf,send)){error="invalid resident RPC bounds";return {};}
         const auto& s=it->second;auto q=queues.find(s.queue);
         if(q==queues.end()||sync.threads[q->second.tid].state!=IopSync::State::rpc){error="RPC queue not waiting";return {};}
         const U tid=q->second.tid;active_rpc=ActiveRpc{tid,s.queue,sync.threads[tid].cpu};
         std::copy_n(data.begin(),send,ram.begin()+s.buf);sync.resume_rpc(tid,s.func,fno,s.buf,send,rpc_return);
-        auto r=run(ram);
+        auto r=run(ram,100000,nullptr,heap);
         if(r.stop!=IopStartResult::Stop::rpc_done||active_rpc||(receive&&(!r.result||!mapped(r.result,receive)))){error="resident RPC stop="+std::to_string(int(r.stop))+" pc="+std::to_string(r.pc)+" "+r.detail;return {};}
         return receive?std::vector<B>(ram.begin()+r.result,ram.begin()+r.result+receive):std::vector<B>{};
     }
-    IopStartResult load(const IopImage& image,std::vector<B>& ram,const std::vector<B>& args={},unsigned limit=100000){
+    IopStartResult load(const IopImage& image,std::vector<B>& ram,const std::vector<B>& args={},unsigned limit=100000,IopAllocations* heap=nullptr){
     IopStartResult out;
     const auto end=std::uint64_t(image.base)+image.bytes.size();
     if(ram.size()!=0x200000||end>stack_bottom||image.base<0x10000||args.size()>252||(!args.empty()&&args.back()))throw std::runtime_error("IOP resident layout/args");
@@ -116,9 +120,9 @@ public:
     arg(reinterpret_cast<const B*>(image.name.data()),image.name.size());
     for(std::size_t i=0;i<args.size();){auto e=std::find(args.begin()+i,args.end(),0);arg(args.data()+i,e-(args.begin()+i));i=e-args.begin()+1;}
     std::fill_n(ram.begin()+table+argc*4,4,0);sync.cpu().r[4]=argc;sync.cpu().r[5]=table;
-    return run(ram,limit,&image);
+    return run(ram,limit,&image,heap);
     }
-    IopStartResult run(std::vector<B>& ram,unsigned limit=100000,const IopImage* startup=nullptr){
+    IopStartResult run(std::vector<B>& ram,unsigned limit=100000,const IopImage* startup=nullptr,IopAllocations* heap=nullptr){
     IopStartResult out;
     bool local_only=startup!=nullptr;const bool initial_intr=intr_enabled;unsigned calls=0,duplicates=0,suspends=0,resumes=0;
     auto snapshot=[&](){out.clean_duplicate_exit=local_only&&intr_enabled==initial_intr&&duplicates==1&&((calls==1&&!suspends&&!resumes)||(calls==3&&suspends==1&&resumes==1))&&out.result==1&&(out.stop==IopStartResult::Stop::returned||out.stop==IopStartResult::Stop::quiescent);out.sio2_control=sio2.control();out.waiting=sync.waiting();for(auto& [name,lib]:libraries)out.libraries.emplace(name,lib.table);return out;};
@@ -240,6 +244,11 @@ public:
                         driver_calls.emplace(sync.current,DriverCall{c,name,device,add});
                         if(c.load_reg)c.r[c.load_reg]=c.load_value;c.load_reg=0;
                         c.r[4]=device;c.r[31]=driver_return;c.pc=fn;continue;
+                    }else if(imp.library=="sysmem"&&imp.ordinal==4&&heap){
+                        const U ptr=iop_allocate(*heap,ram,b,a,d,256);if(ptr){guest_allocations.insert(ptr);local_only=false;}complete(ptr);continue;
+                    }else if(imp.library=="sysmem"&&imp.ordinal==5&&heap){
+                        if(!guest_allocations.count(a)||!heap->erase(a)){complete(0xffffffffu);continue;}
+                        guest_allocations.erase(a);local_only=false;complete(0);continue;
                     }else if(((imp.library=="sysmem"&&imp.ordinal==14)||(imp.library=="stdio"&&imp.ordinal==4))){
                         // Bounded guest debug output; never use guest text as a host format string.
                         auto str=[&](U addr){check(addr<ram.size());auto limit=ram.begin()+std::min<std::size_t>(ram.size(),std::size_t(addr)+1024);auto end=std::find(ram.begin()+addr,limit,0);check(end!=limit);return std::string(ram.begin()+addr,end);};

@@ -117,5 +117,18 @@ int main(){
     check(ram[di.base+0x108]==1&&ram[di.base+0x10c]==0&&ram[di.base+0x10e]==4&&ram[di.base+0x11c]==64);
     EeMemory ee;check(!dm.flush_dma(ee)&&ee.read8(0x2000)==0);ee.dmac().arm_sif0();check(dm.flush_dma(ee)&&ee.dmac().sif0_armed());
     for(unsigned i=0;i<16;++i)check(ee.read8(0x2000+i)==3*i+1);
+    // Guest allocations share the host/module reservation map and obey 256-byte alignment.
+    IopAllocations heap{{0x10000,0x210},{0x48000,0x100},{0x1c0000,0x40000}};
+    IopMachine alloc;IopImage hi;hi.base=hi.entry=0x48000;hi.name="heap";hi.bytes.resize(256);
+    put(hi.bytes,0,0x03e08021);put(hi.bytes,4,0x24040000);put(hi.bytes,8,0x24050101);put(hi.bytes,12,0x24060000);
+    put(hi.bytes,16,jal(hi.base+0x70));put(hi.bytes,20,0);put(hi.bytes,24,0x02000008);put(hi.bytes,28,0);
+    hi.imports.emplace(hi.base+0x70,IopImport{"sysmem",0x101,4});
+    x=alloc.load(hi,ram,{},100000,&heap);check(x.stop==IopStartResult::Stop::returned&&x.result==0x10300&&heap.at(x.result)==0x200&&alloc.owns_allocation(x.result));
+    check(iop_allocate(heap,ram,256,2,0x10300)==0);
+    IopImage hf;hf.base=hf.entry=0x49000;hf.name="free";hf.bytes.resize(256);heap.emplace(hf.base,256);
+    put(hf.bytes,0,0x03e08021);put(hf.bytes,4,0x3c040001);put(hf.bytes,8,0x34840300);
+    put(hf.bytes,12,jal(hf.base+0x70));put(hf.bytes,16,0);put(hf.bytes,20,0x02000008);put(hf.bytes,24,0);
+    hf.imports.emplace(hf.base+0x70,IopImport{"sysmem",0x101,5});
+    x=alloc.load(hf,ram,{},100000,&heap);check(x.stop==IopStartResult::Stop::returned&&x.result==0&&!heap.count(0x10300)&&!alloc.owns_allocation(0x10300));
     std::cout<<"IOP event/semaphore scheduler, resident linking and guest RPC callback checks passed\n";
 }

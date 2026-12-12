@@ -122,3 +122,7 @@ Local original ISO probe confirms CreateThread initialized static stack fix. Add
 ## Original-disc SPU2 DMA and interrupt-thread checkpoint
 
 Added bounded SPU2 normal DMA writes, two planar PCM AutoDMA buffers, DMA completion IRQ dispatch, and non-rescheduling iReferThreadStatus/iGetThreadId/iWakeupThread. Original ISO advanced through the first 2048-byte AutoDMA transfer and interrupt thread calls to 72,673,567 runtime iterations (including idle clock ticks), stopping on resident IOP RPC server 1122080 function 256: sysmem:4, mode 0, size 17024 at IOP PC 1045188. 14 CTest suites and five Python tests passed locally. PCM mixer is tested independently; playback clock, full DMA timing, Android audio and gameplay are not implemented. Original data stays local. Reference: https://psi-rockin.github.io/ps2tek/ .
+
+### Shared IOP heap checkpoint
+
+Original-disc RPC now passes the sysmem:4 request using the shared allocation map. Guest allocations are aligned to 256 bytes, cannot overlap modules/stacks or host allocations, and can only be freed by their owner. Module load, VBLANK, and resident RPC stage heap changes with RAM and CPU state. Original-disc execution next stops in the same RPC on timrman:4 (source 1, 32-bit counter), IOP PC 1045628. All 19 local test suites passed. Gameplay remains unverified.
