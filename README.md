@@ -1,4 +1,4 @@
-# Battle Stadium D.O.N AL64 — v0.0.17
+# Battle Stadium D.O.N AL64 — v0.0.18
 
 Independent Android Legacy static recompilation prototype targeting Android ARM64. Not a playable port. Android diagnostic APK uses the native reference runtime (not full static recompilation). No code from another Battle Stadium D.O.N port is included. Users must provide their own original PS2 game files locally. Do not commit the disc image, original executable, assets, generated game code or compiled game code.
 
@@ -60,3 +60,7 @@ Implements ReferThreadStatus (48-byte guest structure), SleepThread, WakeupThrea
 ## v0.0.17
 
 Virtual console configuration (Japanese, 4:3, UTC+09:00 by default), integer multiply/divide and variable shifts, halfword and FPU memory operations. CI exports a tracked-source snapshot for reproducible local diagnostics without game data. v0.0.16 confirmed on original ELF through StartThread and WaitSema, stopping at GetOsdConfigParam after 1,607,869 steps.
+
+## v0.0.18
+
+Partial VIF/GIF configuration, DMA register model, unaligned EE memory operations and SIF register/handler plumbing. Original ELF reaches the IOP-ready polling loop at 8,222,761 steps. No IOP execution, DMA transfer engine, VU execution or GS rendering yet. Diagnostic only.

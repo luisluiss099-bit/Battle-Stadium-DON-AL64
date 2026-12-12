@@ -3,7 +3,8 @@
 #include <iostream>
 #include <string>
 using namespace al64;
-void check(bool b){if(!b)throw std::runtime_error("kernel test failed");}
+void check_at(bool b,int line){if(!b)throw std::runtime_error("kernel test failed at line "+std::to_string(line));}
+#define check(b) check_at((b),__LINE__)
 void word(EeMemory&m,std::uint32_t a,std::uint32_t w){
     std::uint8_t data[]={std::uint8_t(w),std::uint8_t(w>>8),std::uint8_t(w>>16),std::uint8_t(w>>24)};
     m.write(a,data,4);
@@ -96,5 +97,13 @@ int main(){
     check(call(0x4b,0x3004)==KernelResult::handled&&m.read32(0x3004)==0x12345678);
     c.gpr[6].lo=0;check(call(0x6f,0x3010,4)==KernelResult::handled&&m.read32(0x3010)==0x00020000);
     c.gpr[6].lo=3;check(call(0x6f,0x3010,2)==KernelResult::invalid);
+    check(call(0x78)==KernelResult::handled&&m.read32(0x1000c000)==0x184);
+    c.gpr[6].lo=0;check(call(0x12,5,0x1800)==KernelResult::handled&&explicit_k.dma_handlers[5].pc==0x1800);
+    check(call(0x16,5)==KernelResult::handled&&m.read32(0x1000e010)==0x200000);
+    check(call(0x17,5)==KernelResult::handled&&m.read32(0x1000e010)==0);
+    check(call(0x13,5,6)==KernelResult::handled&&explicit_k.dma_handlers[5].pc==0);
+    check(call(0x79,0x80000001,0x6000)==KernelResult::handled);
+    check(call(0x7a,0x80000001)==KernelResult::handled&&c.gpr[2].lo==0x6000);
+    check(call(0x7a,4)==KernelResult::handled&&c.gpr[2].lo==0);
     std::cout<<"Kernel diagnostic tests passed\n";
 }

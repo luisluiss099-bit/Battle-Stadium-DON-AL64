@@ -48,5 +48,21 @@ int main(){
     require(image.memory.read32(0x10001800)==0,"Timer 3 count reset");
     auto writable=fixture();put(writable,76,7);auto wi=load_elf(writable);
     require(wi.writable_bss.size()==1&&wi.writable_bss[0].begin==0x1004&&wi.writable_bss[0].end==0x1010,"writable BSS range");
+    auto write32=[&](std::uint32_t a,std::uint32_t v){std::uint8_t b[]={std::uint8_t(v),std::uint8_t(v>>8),std::uint8_t(v>>16),std::uint8_t(v>>24)};image.memory.write(a,b,4);};
+    write32(0x10003820,7);write32(0x10003810,1);require(image.memory.read32(0x10003820)==0,"VIF reset");
+    write32(0x10003c10,2);require(image.memory.read32(0x10003c00)==512,"VIF force break");write32(0x10003c10,8);
+    std::vector<std::uint8_t> packet(16);put(packet,0,0x01000203);put(packet,4,0x20000000);put(packet,8,0x12345678);put(packet,12,0x06008000);
+    image.memory.write(0x10005000,packet.data(),16);
+    require(image.memory.read32(0x10003c40)==0x0203&&image.memory.read32(0x10003c70)==0x12345678&&image.memory.read32(0x10003020)==2,"VIF configuration");
+    put(packet,0,0x01000404);put(packet,4,0x14000000);rejected([&]{image.memory.write(0x10005000,packet.data(),16);});
+    require(image.memory.read32(0x10003c40)==0x0203,"unsupported FIFO transaction rollback");
+    write32(0x10003010,5);write32(0x10003000,8);require(image.memory.read32(0x10003020)==15,"GIF mode and stop");
+    write32(0x1000e010,0x200000);require(image.memory.read32(0x1000e010)==0x200000,"DMA mask toggle");
+    write32(0x1000e010,0x200000);require(image.memory.read32(0x1000e010)==0,"DMA mask toggle back");
+    rejected([&]{write32(0x10009000,0x101);});image.memory.dmac().arm_sif0();require(image.memory.read32(0x1000c000)==0x184,"SIF receive armed");
+    require(image.memory.sif().get(4)==0,"IOP not ready at reset");
+    image.memory.sif().iop_publish(0x2000,0x10000);require(image.memory.read32(0x1000f210)==0x2000&&image.memory.read32(0x1000f230)==0x10000,"IOP published mailboxes");
+    write32(0x1000f230,0x10000);require(image.memory.sif().get(4)==0,"SIF flag acknowledgement");
+    write32(0x1000f220,0x20000);image.memory.sif().iop_ack(0x20000);require(image.memory.sif().get(3)==0,"EE flag acknowledgement");
     std::cout<<"EE memory and ELF loader checks passed\n";
 }

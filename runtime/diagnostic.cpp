@@ -4,7 +4,7 @@
 #include <stdexcept>
 namespace al64 {
 std::string diagnose(const ReadAt& read,unsigned limit){
-    if(!limit||limit>5000000)throw std::invalid_argument("Step limit outside 1..5000000");
+    if(!limit||limit>10000000)throw std::invalid_argument("Step limit outside 1..10000000");
     auto image=load_elf(read_game_elf(read));EeCpu cpu;cpu.pc=image.entry;EeKernel kernel(image.image_end,image.writable_bss);
     std::ostringstream log;
     log<<"AL64 native ARM64 diagnostic\nELF entry=0x"<<std::hex<<image.entry<<" end=0x"<<image.image_end

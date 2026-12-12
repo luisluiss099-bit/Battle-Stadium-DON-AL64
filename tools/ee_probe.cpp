@@ -9,7 +9,7 @@ int main(int argc,char**argv){
     if(argc!=2&&argc!=3){std::cerr<<"usage: ee_probe local.elf [max_steps]\n";return 2;}
     try{
         unsigned long count=argc==3?std::stoul(argv[2]):1000;
-        if(!count||count>5000000)throw std::invalid_argument("max_steps outside 1..5000000");
+        if(!count||count>100000000)throw std::invalid_argument("max_steps outside 1..100000000");
         std::ifstream f(argv[1],std::ios::binary);if(!f)throw std::runtime_error("cannot open ELF");
         f.seekg(0,std::ios::end);auto size=f.tellg();
         if(size<0||size>64*1024*1024)throw std::runtime_error("ELF too large");
@@ -38,6 +38,8 @@ int main(int argc,char**argv){
                         try{for(unsigned j=0;j<9;++j)std::cout<<"thread["<<j<<"]=0x"<<image.memory.read32(a+j*4)<<" ";std::cout<<"\n";}catch(const std::exception&){}
                     }
                 }
+                for(unsigned r=0;r<32;++r)std::cout<<"r"<<std::dec<<r<<"=0x"<<std::hex<<cpu.gpr[r].lo<<" "<<(r%4==3?"\n":"");
+                std::cout<<"hi=0x"<<cpu.hi<<" lo=0x"<<cpu.lo<<"\n";
                 return 1;
             }
         }

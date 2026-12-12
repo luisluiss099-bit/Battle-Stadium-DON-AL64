@@ -1,6 +1,9 @@
 #pragma once
 #include <algorithm>
 #include "ee_timers.hpp"
+#include "ee_gif_vif.hpp"
+#include "ee_dmac.hpp"
+#include "ee_sif_regs.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -13,6 +16,9 @@ constexpr std::size_t ee_ram_size = 32u * 1024u * 1024u;
 class EeMemory {
     std::vector<std::uint8_t> ram_ = std::vector<std::uint8_t>(ee_ram_size, 0);
     EeTimers timers_;
+    EeGraphicsControl graphics_;
+    EeDmac dmac_;
+    EeSifRegisters sif_;
     static std::uint32_t physical(std::uint32_t addr){
         if(addr>=0x80000000u&&addr<0xc0000000u)return addr&0x1fffffffu;
         return addr;
@@ -23,11 +29,15 @@ class EeMemory {
     }
 public:
     EeTimers& timers(){return timers_;}
+    EeGraphicsControl& graphics(){return graphics_;}
+    EeDmac& dmac(){return dmac_;}
+    EeSifRegisters& sif(){return sif_;}
     void write(std::uint32_t addr, const std::uint8_t* src, std::size_t len) {
         addr=physical(addr);
-        if(EeTimers::handles(addr)&&len==4){
+        if(addr==0x10004000u||addr==0x10005000u){graphics_.fifo(addr,src,len);return;}
+        if((EeTimers::handles(addr)||EeGraphicsControl::handles(addr)||EeDmac::handles(addr)||EeSifRegisters::handles(addr))&&len==4){
             const auto value=std::uint32_t(src[0])|(std::uint32_t(src[1])<<8)|(std::uint32_t(src[2])<<16)|(std::uint32_t(src[3])<<24);
-            timers_.write(addr,value);return;
+            if(EeTimers::handles(addr))timers_.write(addr,value);else if(EeGraphicsControl::handles(addr))graphics_.write(addr,value);else if(EeDmac::handles(addr))dmac_.write(addr,value);else sif_.set((addr-0x1000f200u)/16+1,value);return;
         }
         check(addr, len);
         if (len) std::copy_n(src, len, ram_.begin() + addr);
@@ -44,6 +54,9 @@ public:
         if (addr & 3) throw std::invalid_argument("unaligned EE word");
         addr=physical(addr);
         if(EeTimers::handles(addr))return timers_.read(addr);
+        if(EeGraphicsControl::handles(addr))return graphics_.read(addr);
+        if(EeDmac::handles(addr))return dmac_.read(addr);
+        if(EeSifRegisters::handles(addr))return sif_.get((addr-0x1000f200u)/16+1);
         check(addr, 4);
         return std::uint32_t(ram_[addr]) |
               (std::uint32_t(ram_[addr+1]) << 8) |

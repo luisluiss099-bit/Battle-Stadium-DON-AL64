@@ -53,6 +53,7 @@ U32 pick_waiter(const EeKernel& k,U32 sem){
 const char* syscall_name(std::uint32_t id){
     switch(id){
     case 0x10:return "AddIntcHandler";case 0x11:return "RemoveIntcHandler";case 0x14:return "EnableIntc";case 0x15:return "DisableIntc";
+    case 0x12:return "AddDmacHandler";case 0x13:return "RemoveDmacHandler";case 0x16:return "EnableDmac";case 0x17:return "DisableDmac";
     case 0x20:return "CreateThread";case 0x21:return "DeleteThread";case 0x22:return "StartThread";
     case 0x23:return "ExitThread";case 0x2b:return "RotateThreadReadyQueue";case 0x29:return "ChangeThreadPriority";case 0x2f:return "GetThreadId";
     case 0x30:return "ReferThreadStatus";case 0x32:return "SleepThread";case 0x33:return "WakeupThread";case 0x35:return "CancelWakeupThread";case 0x3e:return "EndOfHeap";
@@ -115,6 +116,15 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     case 0x14:case 0x15:
         if(a>=15)return KernelResult::invalid;
         result=m.timers().enable(a,id==0x14)?1:0;break;
+    case 0x12:
+        if(a>=k.dma_handlers.size()||!valid_handler(k,b)||(d!=0&&d!=0xffffffffu)||k.dma_handlers[a].pc)return KernelResult::unsupported;
+        k.dma_handlers[a]={b,e};result=a+1;break;
+    case 0x13:
+        if(a>=k.dma_handlers.size()||b!=a+1||!k.dma_handlers[a].pc)return KernelResult::invalid;
+        k.dma_handlers[a]={};result=b;break;
+    case 0x16:case 0x17:
+        if(a>=10)return KernelResult::invalid;
+        result=m.dmac().enable_irq(a,id==0x16)?1:0;break;
     case 0x74:
         if(!k.thread_ready||a>=k.syscall_handlers.size()||a==0x74||!valid_handler(k,b))
             return KernelResult::unsupported;
@@ -279,6 +289,10 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         // Synchronous unified RAM has no separate instruction/data caches.
         if(a!=0&&a!=2)return KernelResult::unsupported;
         c.pc+=4;return KernelResult::handled;
+    case 0x78:m.dmac().arm_sif0();c.pc+=4;return KernelResult::handled;
+    case 0x79:case 0x7a:
+        if(!EeSifRegisters::known(a)||(id==0x79&&a==2))return KernelResult::unsupported;
+        result=id==0x79?m.sif().set(a,b):m.sif().get(a);break;
     case 0x7f:result=ram_end;break;
     default:return KernelResult::unsupported;
     }

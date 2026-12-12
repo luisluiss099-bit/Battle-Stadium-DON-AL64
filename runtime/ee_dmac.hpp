@@ -1,0 +1,47 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <stdexcept>
+namespace al64 {
+// DMAC register bank and reset/mask semantics. Active transfers are not yet
+// implemented; STR writes must stop rather than report false completion.
+class EeDmac {
+    using U=std::uint32_t;
+    static constexpr std::array<U,10> bases{{0x10008000,0x10009000,0x1000a000,0x1000b000,0x1000b400,0x1000c000,0x1000c400,0x1000c800,0x1000d000,0x1000d400}};
+    std::array<std::array<U,9>,10> channels_{};
+    std::array<U,7> global_{};
+    U enable_=0;
+    static int channel(U a){for(unsigned i=0;i<bases.size();++i)if(a>=bases[i]&&a<=bases[i]+0x80)return static_cast<int>(i);return -1;}
+    static bool channel_reg(U off){return off==0||off==0x10||off==0x20||off==0x30||off==0x40||off==0x50||off==0x80;}
+public:
+    static bool handles(U a){
+        if(a==0x1000f520||a==0x1000f590)return true;
+        if(a>=0x1000e000&&a<=0x1000e060&&!(a&15))return true;
+        int c=channel(a);return c>=0&&channel_reg(a-bases[c]);
+    }
+    U read(U a)const{
+        if(a==0x1000f520)return enable_;
+        if(a>=0x1000e000&&a<=0x1000e060&&!(a&15))return global_[(a-0x1000e000)/16];
+        int c=channel(a);if(c>=0&&channel_reg(a-bases[c]))return channels_[c][(a-bases[c])/16];
+        throw std::out_of_range("unmapped/write-only DMAC register");
+    }
+    void write(U a,U v){
+        if(a==0x1000f590){enable_=v;return;}
+        if(a==0x1000e010){global_[1]=(global_[1]&~(v&0xe3ffu))^(v&0x63ff0000u);return;}
+        if(a>=0x1000e000&&a<=0x1000e060&&!(a&15)){global_[(a-0x1000e000)/16]=v;return;}
+        int c=channel(a);if(c>=0&&channel_reg(a-bases[c])){
+            U off=a-bases[c];
+            if(off==0&&(v&0x100u))throw std::out_of_range("active DMA transfer unsupported");
+            channels_[c][off/16]=off==0x20?v&0xffffu:v;return;
+        }
+        throw std::out_of_range("unmapped/read-only DMAC register");
+    }
+    void arm_sif0(){channels_[5][2]=0;channels_[5][0]=0x184;}
+    bool enable_irq(unsigned c,bool enable){
+        if(c>=10)throw std::out_of_range("invalid DMAC channel");
+        U bit=1u<<(16+c);bool before=(global_[1]&bit)!=0;
+        if(enable)global_[1]|=bit;else global_[1]&=~bit;
+        return before!=enable;
+    }
+};
+}

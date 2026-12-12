@@ -152,6 +152,13 @@ StepResult step(EeCpu& c,EeMemory& m){
                 else return stop(Stop::unsupported);
             }
             break;
+        case 18:
+            if(w&0x7fe)return stop(Stop::unsupported);
+            if(rs==6&&rd==28)m.graphics().vu_reset(U32(b));
+            else if(rs==2&&rd==28)put(rt,sx32(m.graphics().vu_control()));
+            else if(rs==2&&rd==29)put(rt,0); // idle, no VU microprogram accepted
+            else return stop(Stop::unsupported);
+            break;
         case 2:jump(((p+4)&0xf0000000u)|((w&0x03ffffffu)<<2));break;
         case 3:put(31,sx32(p+8));jump(((p+4)&0xf0000000u)|((w&0x03ffffffu)<<2));break;
         case 4:cond(a==b);break;
@@ -172,6 +179,28 @@ StepResult step(EeCpu& c,EeMemory& m){
             break;
         }
         case 25:put(rt,a+sx16(imm));break;
+        case 26:case 27:case 34:case 38:{
+            const U32 addr=U32(a+sx16(imm));const unsigned size=op<=27?8:4, offset=addr&(size-1);
+            const U32 base=addr&~U32(size-1);const bool left=op==26||op==34;
+            U64 result=b;
+            for(unsigned i=0;i<size;++i){
+                if((left&&i>offset)||(!left&&i<offset))continue;
+                const unsigned dst=left?i+size-1-offset:i-offset;
+                result=(result&~(0xffULL<<(dst*8)))|(U64(m.read8(base+i))<<(dst*8));
+            }
+            put(rt,size==4?sx32(U32(result)):result);break;
+        }
+        case 42:case 44:case 45:case 46:{
+            const U32 addr=U32(a+sx16(imm));const unsigned size=(op==44||op==45)?8:4, offset=addr&(size-1);
+            const U32 base=addr&~U32(size-1);const bool left=op==42||op==44;
+            const unsigned begin=left?0:offset,end=left?offset+1:size;
+            std::uint8_t bytes[8];
+            for(unsigned i=begin;i<end;++i){const unsigned src=left?i+size-1-offset:i-offset;bytes[i-begin]=std::uint8_t(b>>(src*8));}
+            // Merge stores only supported to ordinary RAM, not MMIO.
+            U32 paddr=base;if(paddr>=0x80000000u&&paddr<0xc0000000u)paddr&=0x1fffffffu;
+            if(U64(paddr)+size>ee_ram_size)return stop(Stop::memory_fault);
+            m.write(base+begin,bytes,end-begin);break;
+        }
         case 28:
             if(fn==0x28&&sa==0x10){
                 const auto h=satpair(c.gpr[rs].hi,c.gpr[rt].hi);

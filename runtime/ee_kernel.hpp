@@ -30,6 +30,7 @@ struct EeKernel {
     std::array<std::uint32_t,512> syscall_handlers{};
     struct IrqHandler {std::uint32_t pc=0,arg=0;};
     std::array<IrqHandler,15> irq_handlers{};
+    std::array<IrqHandler,10> dma_handlers{};
     bool irq_active=false;
     EeCpu irq_saved{};
     bool custom_active=false;
