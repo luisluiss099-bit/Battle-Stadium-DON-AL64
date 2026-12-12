@@ -1,4 +1,4 @@
-# Battle Stadium D.O.N AL64 — v0.0.9
+# Battle Stadium D.O.N AL64 — v0.0.10
 
 Independent Android Legacy static recompilation prototype targeting Android ARM64. Not a playable port. Android diagnostic APK uses the native reference runtime (not full static recompilation). No code from another Battle Stadium D.O.N port is included. Users must provide their own original PS2 game files locally. Do not commit the disc image, original executable, assets, generated game code or compiled game code.
 
@@ -29,4 +29,6 @@ Thanks to Muse for helping Luis connect GitHub.
 
 ## Android diagnostic APK
 
-Open [Actions](https://github.com/luisluiss099-bit/Battle-Stadium-DON-AL64/actions), select the successful AL64 Android diagnostic APK run and download its artifact ZIP. Extract the APK. The app opens a user-selected local raw ISO9660 or ELF and executes a bounded native reference diagnostic, showing stop reason and syscall trace. No assets bundled, no network permission. Debug signing key generated per CI run; uninstall prior diagnostic builds if signatures differ. No device test yet, no GS rendering, audio, controller input, IOP execution or full static recompiler. The APK is explicitly not the playable game.
+Open [Actions](https://github.com/luisluiss099-bit/Battle-Stadium-DON-AL64/actions), select the successful AL64 Android diagnostic APK run and download its artifact ZIP. Extract the APK. The app opens a user-selected local raw ISO9660 or ELF and executes a bounded native reference diagnostic, showing stop reason and syscall trace. No assets bundled, no network permission. Debug signing key generated per CI run; uninstall prior diagnostic builds if signatures differ. v0.0.9 user device log confirmed 452064 steps before SetSyscall. v0.0.10 implements bounded guest handler registration and dispatch; BIOS-dependent memory is not emulated, and a handler accessing it will stop. Syscall traces now include arguments and return address. No v0.0.10 device test yet; no GS rendering, audio, controller input, IOP execution or full static recompiler. The APK is explicitly not the playable game.
+
+SetSyscall ABI reference: https://psi-rockin.github.io/ps2tek/ . No host function pointers or real kernel privileges are exposed.

@@ -18,7 +18,7 @@ int main(int argc,char**argv){
         auto image=al64::load_elf(b);al64::EeCpu cpu;cpu.pc=image.entry;
         al64::EeKernel kernel(image.image_end);
         for(unsigned long n=0;n<count;++n){
-            auto s=al64::step(cpu,image.memory);
+            auto s=al64::kernel_step(kernel,cpu,image.memory);
             if(s.stop==al64::Stop::syscall){
                 const auto id=cpu.gpr[3].lo;
                 const auto caller=kernel.current;

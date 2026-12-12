@@ -3,6 +3,7 @@ namespace al64 {
 namespace {
 using U32=std::uint32_t;using U64=std::uint64_t;
 constexpr U32 auto_address=0xffffffffu;
+constexpr U32 custom_return=0xfffffff0u;
 constexpr U32 ram_end=static_cast<U32>(ee_ram_size);
 bool in_ram(U32 a,U32 n){return U64(a)+n<=ram_end;}
 void complete(EeCpu& c,U32 result){
@@ -53,17 +54,38 @@ const char* syscall_name(std::uint32_t id){
     default:return "unknown";
     }
 }
+StepResult kernel_step(EeKernel& k,EeCpu& c,EeMemory& m){
+    if(k.custom_active&&c.pc==custom_return&&!c.delay){
+        c.pc=k.custom_return_pc;c.gpr[31]=k.custom_ra;k.custom_active=false;
+        return {Stop::none,c.pc,0};
+    }
+    return step(c,m);
+}
 KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     // A call in a delay slot needs exception/BD semantics that are not modelled.
-    if(c.delay)return KernelResult::unsupported;
+    if(c.delay||k.custom_active)return KernelResult::unsupported;
     try{
         if((m.read32(c.pc)&0xfc00003fu)!=0x0000000cu)return KernelResult::invalid;
     }catch(const std::exception&){return KernelResult::invalid;}
     const U32 id=U32(c.gpr[3].lo);
     const U32 a=U32(c.gpr[4].lo),b=U32(c.gpr[5].lo),d=U32(c.gpr[6].lo),
               e=U32(c.gpr[7].lo),f=U32(c.gpr[8].lo);
+    // Dispatch registered guest functions only within the loaded image. No
+    // BIOS, kernel aliases, privileged memory or nested exceptions are faked.
+    if(id<k.syscall_handlers.size()&&k.syscall_handlers[id]){
+        k.custom_active=true;k.custom_return_pc=c.pc+4;k.custom_ra=c.gpr[31];
+        c.gpr[31].lo=custom_return;c.pc=k.syscall_handlers[id];
+        return KernelResult::handled;
+    }
     U32 result=0;
     switch(id){
+    case 0x74:
+        if(!k.thread_ready||a>=k.syscall_handlers.size()||a==0x74||!b||
+           (b&3)||!in_ram(b,4)||U64(b)+4>k.image_end)
+            return KernelResult::unsupported;
+        k.syscall_handlers[a]=b;
+        // SetSyscall is void: do not overwrite the caller's v0.
+        c.pc+=4;return KernelResult::handled;
     case 0x3c:{
         if(k.thread_ready||!d||d>ram_end/2||(d&15)||!in_ram(a,1)||
            !in_ram(f,4)||(f&3)||(e&&(!in_ram(e,4)||(e&3))))

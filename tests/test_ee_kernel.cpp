@@ -65,5 +65,15 @@ int main(){
     check(call(0x21,thread)==KernelResult::handled&&!explicit_k.threads[thread].used);
     prev=c.pc;check(call(0x77)==KernelResult::unsupported&&c.pc==prev);
     check(std::string(syscall_name(0x77))=="SifSetDma");
+    // Register a synthetic user-RAM handler; return to the syscall wrapper.
+    word(m,0x1800,0x2402002a);word(m,0x1804,0x03e00008);word(m,0x1808,0);
+    check(call(0x74,0x83,0x1800)==KernelResult::handled);
+    check(explicit_k.syscall_handlers[0x83]==0x1800);
+    c.gpr[31]={0x1234,0x5678};prev=c.pc;
+    check(call(0x83)==KernelResult::handled&&explicit_k.custom_active&&c.pc==0x1800);
+    for(unsigned i=0;i<4;++i)check(kernel_step(explicit_k,c,m).stop==Stop::none);
+    check(!explicit_k.custom_active&&c.pc==prev+4&&c.gpr[2].lo==42&&c.gpr[31].lo==0x1234&&c.gpr[31].hi==0x5678);
+    check(call(0x74,0x84,0x80000000)==KernelResult::unsupported);
+    check(explicit_k.syscall_handlers[0x84]==0);
     std::cout<<"Kernel diagnostic tests passed\n";
 }

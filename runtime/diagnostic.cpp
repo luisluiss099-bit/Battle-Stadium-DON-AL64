@@ -11,18 +11,20 @@ std::string diagnose(const ReadAt& read,unsigned limit){
        <<std::dec<<" segments="<<image.segments<<"\n";
     unsigned calls=0;
     for(unsigned n=0;n<limit;++n){
-        auto s=step(cpu,image.memory);
+        auto s=kernel_step(kernel,cpu,image.memory);
         if(s.stop==Stop::none)continue;
         if(s.stop==Stop::syscall){
             auto id=static_cast<std::uint32_t>(cpu.gpr[3].lo);
+            const auto a=cpu.gpr[4].lo,b=cpu.gpr[5].lo,d=cpu.gpr[6].lo,ra=cpu.gpr[31].lo;
             auto k=handle_syscall(kernel,cpu,image.memory);
             if(calls++<64||k!=KernelResult::handled)
                 log<<"syscall 0x"<<std::hex<<id<<" "<<syscall_name(id)<<" at 0x"<<s.pc
-                   <<std::dec<<" status="<<static_cast<int>(k)<<" step="<<n<<"\n";
+                   <<std::dec<<" status="<<static_cast<int>(k)<<" step="<<n
+                   <<std::hex<<" a0=0x"<<a<<" a1=0x"<<b<<" a2=0x"<<d<<" ra=0x"<<ra<<"\n";
             if(k==KernelResult::handled)continue;
         }
         log<<"STOP step="<<std::dec<<n<<" reason="<<static_cast<int>(s.stop)
-           <<" pc=0x"<<std::hex<<s.pc<<" opcode=0x"<<s.word<<"\n";
+           <<" pc=0x"<<std::hex<<s.pc<<" opcode=0x"<<s.word<<" custom="<<kernel.custom_active<<"\n";
         return log.str();
     }
     log<<"Step budget reached: "<<std::dec<<limit<<" PC=0x"<<std::hex<<cpu.pc<<"\n";
