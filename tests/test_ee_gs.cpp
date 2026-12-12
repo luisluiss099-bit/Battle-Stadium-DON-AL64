@@ -11,6 +11,20 @@ int main(){
     pair((1ULL<<60)|0x8009,14);pair(1ULL<<16,0x4c);pair(1|(1ULL<<32),0x4e);pair(1,0x1a);pair((3ULL<<16)|(3ULL<<48),0x40);pair(0x30000,0x47);pair(6,0);pair(0x80402010,1);pair(0,5);pair(64|(64ULL<<16),5);
     m.write(0x1000,p.data(),p.size());word(m,0x1000a010,0x1000);word(m,0x1000a020,p.size()/16);word(m,0x1000a000,0x101);
     check(m.gs().framebuffer_pixel(0,1,0,0)==0x80402010);check(m.gs().framebuffer_pixel(0,1,3,3)==0x80402010);check(m.gs().framebuffer_pixel(0,1,4,3)==0);check(m.read32(0x1000a020)==0&&m.read32(0x1000a000)==1&&(m.read32(0x1000e010)&4));
+    // GIF channel ignores DIR; REF payloads and END tags form one packet.
+    word(m,0x3000,0x30000000u|U(p.size()/16));word(m,0x3004,0x1000);
+    word(m,0x3010,0x70000000);word(m,0x3014,0);
+    word(m,0x1000e010,4);word(m,0x1000a030,0x3000);word(m,0x1000a000,0x104);
+    check(m.gs().framebuffer_pixel(0,1,3,3)==0x80402010&&m.read32(0x1000a030)==0x3020&&m.read32(0x1000a000)==0x70000004&&(m.read32(0x1000e010)&4));
+    // Path3 masking defers the complete packet until VIF unmask, without losing it.
+    std::vector<B> vcmd(16,0);vcmd[1]=0x80;vcmd[3]=6;m.graphics().stream(0x10005000,vcmd.data(),vcmd.size(),nullptr);
+    p.clear();pair((1ULL<<60)|0x8001,14);pair(0xabcdef,0x08);m.write(0x1000,p.data(),p.size());
+    word(m,0x3000,0x30000002);word(m,0x3004,0x1000);word(m,0x1000e010,4);word(m,0x1000a030,0x3000);word(m,0x1000a000,0x104);
+    check(m.read32(0x1000a000)==0x104&&((m.read32(0x10003020)>>24)&31)==2&&m.gs().drawing_register(8)==0&&!(m.read32(0x1000e010)&4));
+    word(m,0x4000,0x70000001);word(m,0x4004,0);word(m,0x4010,0x06000000);word(m,0x4014,0);word(m,0x4018,0);word(m,0x401c,0);
+    word(m,0x10009030,0x4000);word(m,0x10009000,0x105);
+    check(m.gs().drawing_register(8)==0xabcdef&&!(m.read32(0x10003020)&0x1f000000)&&!(m.read32(0x1000a000)&0x100)&&(m.read32(0x1000e010)&4));
+    p.clear();pair((1ULL<<60)|0x8001,14);pair(0,0x7e);
     p.back()=0;p[p.size()-8]=0x7e;bool rejected=false;try{m.gs().gif_packet(p.data(),p.size()/16);}catch(const std::out_of_range&){rejected=true;}check(rejected&&m.gs().framebuffer_pixel(0,1,3,3)==0x80402010);
     p.clear();pair((1ULL<<60)|0x8005,14);pair(0,0x42);pair(0x0a000001ULL|(1ULL<<32),0x4e);pair(0x80909090,1);pair(0,5);pair(16|(16ULL<<16),5);
     m.gs().gif_packet(p.data(),p.size()/16);check(m.gs().framebuffer_pixel(0,1,0,0)==0x80909090&&m.gs().framebuffer_pixel(0,1,1,0)==0x80402010);

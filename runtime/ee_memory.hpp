@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <optional>
 #include <vector>
 
 namespace al64 {
@@ -28,6 +29,11 @@ class EeMemory {
     EeGs gs_;
     EeIpu ipu_;
     std::string last_fault_;
+    struct PendingGif{std::vector<std::uint8_t> bytes;std::uint32_t control,tag,next,madr;};
+    std::optional<PendingGif> pending_gif_;
+    void finish_pending_gif(){const auto& p=*pending_gif_;dmac_.complete_source_chain(2,p.control,p.tag,p.next,p.madr);pending_gif_.reset();}
+    void send_pending_gif(EeGs& gs){const auto& p=*pending_gif_;gs.gif_packet(p.bytes.data(),p.bytes.size()/16);}
+    void drain_gif(){if(pending_gif_&&!graphics_.path3_blocked()){send_pending_gif(gs_);finish_pending_gif();}}
     static std::uint32_t physical(std::uint32_t addr){
         if((addr>=0x20000000u&&addr<0x22000000u)||(addr>=0x30100000u&&addr<0x32000000u))return addr&0x01ffffffu;
         if(addr>=0x80000000u&&addr<0xc0000000u)return addr&0x1fffffffu;
@@ -37,16 +43,18 @@ class EeMemory {
         if (addr > ram_.size() || len > ram_.size() - addr)
             throw std::out_of_range("EE address outside physical RAM");
     }
-    // Walk VIF1 source-chain tags without mutating hardware state until the
+    // Walk VIF1 or GIF source-chain tags without mutating hardware state until the
     // whole stream has been consumed. Only main RAM (no SPR or REF stall).
-    void vif1_chain(std::uint32_t control){
+    void graphics_chain(std::uint32_t control,bool gif){
         using U=std::uint32_t;
         std::vector<std::uint8_t> stream;
         std::array<U,2> stack{};unsigned depth=0;
-        U tadr=dmac_.read(0x10009030);if(tadr&0x80000000u)throw std::out_of_range("scratchpad DMA tag unsupported");
+        const U base=gif?0x1000a000u:0x10009000u;
+        if(gif&&((control&0x40)||pending_gif_))throw std::out_of_range("unsupported GIF chain state");
+        U tadr=dmac_.read(base+0x30);if(tadr&0x80000000u)throw std::out_of_range("scratchpad DMA tag unsupported");
         U cursor=physical(tadr),madr=0,tag=0;bool end=false;
         auto append=[&](U p,std::size_t n){check(p,n);if(n>8*1024*1024-stream.size())throw std::out_of_range("VIF DMA stream limit");stream.insert(stream.end(),ram_.begin()+p,ram_.begin()+p+n);};
-        if(dmac_.read(0x10009020)||(control&0x30))throw std::out_of_range("resumed VIF DMA unsupported");
+        if(dmac_.read(base+0x20)||(control&0x30))throw std::out_of_range("resumed VIF DMA unsupported");
         for(unsigned i=0;i<16384;++i){
             if(cursor&15)throw std::out_of_range("VIF DMA tag alignment");check(cursor,16);
             tag=read32(cursor);U raw=read32(cursor+4),id=(tag>>28)&7,qwc=tag&65535,bytes=qwc*16;
@@ -70,9 +78,16 @@ class EeMemory {
             if(end)break;
         }
         if(!end||depth)throw std::out_of_range("unterminated VIF DMA chain");
-        auto graphics=graphics_;auto gs=gs_;
-        graphics.stream(0x10005000u,stream.data(),stream.size(),&gs);
-        graphics_=std::move(graphics);gs_=std::move(gs);dmac_.complete_vif1(control,tag,cursor,madr);
+        if(gif){
+            if(stream.empty()||(stream.size()&15))throw std::out_of_range("empty/misaligned GIF chain");
+            if(graphics_.path3_blocked()){pending_gif_=PendingGif{std::move(stream),control,tag,cursor,madr};dmac_.start_gif_chain(control);return;}
+            gs_.gif_packet(stream.data(),stream.size()/16);
+        }else{
+            auto graphics=graphics_;auto gs=gs_;bool drained=false;
+            graphics.stream(0x10005000u,stream.data(),stream.size(),&gs,[&](EeGs& dest){if(pending_gif_&&!drained){send_pending_gif(dest);drained=true;}});
+            graphics_=std::move(graphics);gs_=std::move(gs);if(drained)finish_pending_gif();
+        }
+        dmac_.complete_source_chain(gif?2:1,control,tag,cursor,madr);
     }
 public:
     void record_fault(const char* message){last_fault_=message;}
@@ -100,13 +115,15 @@ public:
                 for(std::uint32_t i=0;i<n;++i){auto& b=scratch_[(sadr+i)&0x3fff];if(addr==0x1000d000u)ram_[p+i]=b;else b=ram_[p+i];}
                 dmac_.complete_spr(addr==0x1000d000u?8:9,value,n);return;
             }
-            if(addr==0x10009000u&&(value&~0xc0u)==0x105){vif1_chain(value);return;}
+            if(addr==0x10009000u&&(value&~0xc0u)==0x105){graphics_chain(value,false);return;}
+            if(addr==0x1000a000u&&(value&~0x81u)==0x104){graphics_chain(value,true);return;}
+            if(addr==0x1000a000u&&!(value&0x100))pending_gif_.reset();
             if(addr==0x1000a000u&&value==0x101){
                 auto p=physical(dmac_.read(0x1000a010)),qwc=dmac_.read(0x1000a020);
                 if(!qwc||(p&15)||(graphics_.read(0x10003020)&0xau))throw std::out_of_range("unsupported GIF DMA state");
                 check(p,std::size_t(qwc)*16);gs_.gif_packet(ram_.data()+p,qwc);dmac_.complete_gif(value,qwc*16);return;
             }
-            if(EeTimers::handles(addr))timers_.write(addr,value);else if(EeGraphicsControl::handles(addr))graphics_.write(addr,value);else if(EeDmac::handles(addr))dmac_.write(addr,value);else sif_.set((addr-0x1000f200u)/16+1,value);return;
+            if(EeTimers::handles(addr))timers_.write(addr,value);else if(EeGraphicsControl::handles(addr)){graphics_.write(addr,value);drain_gif();}else if(EeDmac::handles(addr))dmac_.write(addr,value);else sif_.set((addr-0x1000f200u)/16+1,value);return;
         }
         check(addr, len);
         if (len) std::copy_n(src, len, ram_.begin() + addr);
@@ -126,7 +143,7 @@ public:
         if(EeGs::handles(addr))return std::uint32_t(gs_.read(addr&~7u)>>((addr&4)*8));
         if(EeIpu::handles(addr))return ipu_.read(addr);
         if(EeTimers::handles(addr))return timers_.read(addr);
-        if(EeGraphicsControl::handles(addr))return graphics_.read(addr);
+        if(EeGraphicsControl::handles(addr)){auto v=graphics_.read(addr);if(addr==0x10003020u&&pending_gif_)v|=std::uint32_t(std::min<std::size_t>(16,pending_gif_->bytes.size()/16))<<24;return v;}
         if(EeDmac::handles(addr))return dmac_.read(addr);
         if(EeSifRegisters::handles(addr))return sif_.get((addr-0x1000f200u)/16+1);
         check(addr, 4);

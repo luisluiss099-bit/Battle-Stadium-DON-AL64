@@ -36,9 +36,10 @@ public:
         }
         throw std::out_of_range("unmapped/read-only DMAC register");
     }
-    void complete_vif1(U control,U tag,U next,U madr){
-        channels_[1][0]=(control&0x0000ffffu&~0x100u)|(tag&0xffff0000u);
-        channels_[1][1]=madr;channels_[1][2]=0;channels_[1][3]=next;global_[1]|=2;
+    void start_gif_chain(U control){channels_[2][0]=control;}
+    void complete_source_chain(unsigned ch,U control,U tag,U next,U madr){
+        auto& c=channels_.at(ch);c[0]=(control&0x0000ffffu&~0x100u)|(tag&0xffff0000u);
+        c[1]=madr;c[2]=0;c[3]=next;global_[1]|=1u<<ch;
     }
     void complete_spr(unsigned channel,U control,U bytes){
         auto& c=channels_.at(channel);c[0]=control&~0x100u;c[1]+=bytes;c[2]=0;c[8]=(c[8]+bytes)&0x3fffu;global_[1]|=1u<<channel;

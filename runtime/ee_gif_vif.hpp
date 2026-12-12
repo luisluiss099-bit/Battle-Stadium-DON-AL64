@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <functional>
 #include "ee_gs.hpp"
 #include "ee_vu1.hpp"
 namespace al64 {
@@ -27,6 +28,7 @@ public:
     std::uint32_t vu_data(unsigned ch,unsigned addr,unsigned lane)const{return vu_data_.at(ch).at(addr).at(lane);}
     std::uint32_t vu_micro(unsigned ch,unsigned addr)const{return vu_micro_.at(ch).at(addr);}
     void vu_reset(std::uint32_t value){vu_fbrst_=value&0x0c0cu;}
+    bool path3_blocked()const{return (gif_mode_&1)||(gif_stop_&8)||vif_[1].path3_mask;}
     std::uint32_t vu_control()const{return vu_fbrst_;}
     static bool handles(std::uint32_t a){
         if(a==0x10003000u||a==0x10003010u||a==0x10003020u)return true;
@@ -43,7 +45,7 @@ public:
         stream(address,src,n,nullptr);
     }
     // A complete DMA command stream. The caller stages both VIF and GS state.
-    void stream(std::uint32_t address,const std::uint8_t* src,std::size_t n,EeGs* gs){
+    void stream(std::uint32_t address,const std::uint8_t* src,std::size_t n,EeGs* gs,const std::function<void(EeGs&)>& path3_ready={}){
         if((address!=0x10004000u&&address!=0x10005000u)||(n&3))throw std::out_of_range("unsupported VIF stream width");
         unsigned ch=address==0x10005000u?1:0;
         auto v=vif_[ch]; // do not commit a partially supported quadword
@@ -63,7 +65,7 @@ public:
             case 3:if(!ch)throw std::out_of_range("VIF0 BASE");v.base=imm&0x3ff;break;
             case 4:v.itops=imm&0x3ff;break;
             case 5:if((imm&3)==3)throw std::out_of_range("reserved VIF mode");v.mode=imm&3;break;
-            case 6:if(!ch)throw std::out_of_range("VIF0 MSKPATH3");v.path3_mask=(imm&0x8000)!=0;break;
+            case 6:if(!ch)throw std::out_of_range("VIF0 MSKPATH3");v.path3_mask=(imm&0x8000)!=0;if(!v.path3_mask&&!(gif_mode_&1)&&!gif_stop_&&gs&&path3_ready)path3_ready(*gs);break;
             case 7:v.mark=imm;v.status|=64u;break;
             case 0x10:case 0x11:case 0x13:break; // idle only
             case 0x20:v.mask_next=true;break;
