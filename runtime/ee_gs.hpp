@@ -28,7 +28,7 @@ class EeGs {
     void sprite(Q a,Q b){
         Q prim=regs_[0];if(!(regs_[0x1a]&1))prim=(prim&7)|(regs_[0x1b]&0x7f8);
         if((prim&7)!=6||(prim&0xf0))throw std::out_of_range("unsupported GS primitive attributes");
-        U ctx=(prim>>9)&1;Q frame=regs_[0x4c + ctx],zbuf=regs_[0x4e + ctx],off=regs_[0x18+ctx],sc=regs_[0x40+ctx],test=regs_[0x47+ctx];
+        U ctx=(prim>>9)&1;Q frame=regs_[0x4c + ctx],zbuf=regs_[0x4e + ctx],off=regs_[0x18 + ctx],sc=regs_[0x40 + ctx],test=regs_[0x47 + ctx];
         U bw=(frame>>16)&63,fmt=(frame>>24)&63,zfmt=(zbuf>>24)&15;
         if(!bw||fmt>1||(zfmt>1&&(!(zbuf&(1ULL<<32))||((test>>17)&3)!=1))||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS sprite format/test");
         int ox=off&65535,oy=(off>>32)&65535;
@@ -49,7 +49,7 @@ class EeGs {
     void triangle(){
         const Q prim=primitive();
         if((prim&7)!=3||(prim&0xf0))throw std::out_of_range("unsupported GS triangle attributes");
-        const U ctx=(prim>>9)&1;const Q frame=regs_[0x4c+ctx],zbuf=regs_[0x4e+ctx],off=regs_[0x18+ctx],sc=regs_[0x40+ctx],test=regs_[0x47+ctx];
+        const U ctx=(prim>>9)&1;const Q frame=regs_[0x4c + ctx],zbuf=regs_[0x4e + ctx],off=regs_[0x18 + ctx],sc=regs_[0x40 + ctx],test=regs_[0x47 + ctx];
         const U bw=(frame>>16)&63,fmt=(frame>>24)&63,zfmt=(zbuf>>24)&15;
         if(!bw||fmt>1||(zfmt>1&&(!(zbuf&(1ULL<<32))||((test>>17)&3)!=1))||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS triangle format/test");
         struct P{int x,y;U z,c;};
