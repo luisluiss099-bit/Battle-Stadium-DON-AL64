@@ -54,6 +54,9 @@ StepResult step(EeCpu& c,EeMemory& m){
             case 0: if(rs)return stop(Stop::unsupported);put(rd,sx32(U32(b)<<sa));break;
             case 2: if(rs)return stop(Stop::unsupported);put(rd,sx32(U32(b)>>sa));break;
             case 3: if(rs)return stop(Stop::unsupported);put(rd,sx32((U32(b)>>sa)|((b&0x80000000u)&&sa?(0xffffffffu<<(32-sa)):0u)));break;
+            case 4:if(sa)return stop(Stop::unsupported);put(rd,sx32(U32(b)<<(a&31)));break;
+            case 6:if(sa)return stop(Stop::unsupported);put(rd,sx32(U32(b)>>(a&31)));break;
+            case 7:{if(sa)return stop(Stop::unsupported);unsigned sh=a&31;put(rd,sx32((U32(b)>>sh)|((b&0x80000000u)&&sh?(0xffffffffu<<(32-sh)):0u)));break;}
             case 8: if(rt||rd||sa)return stop(Stop::unsupported);jump(U32(a));break;
             case 9: if(rt||sa)return stop(Stop::unsupported);put(rd,sx32(p+8));jump(U32(a));break;
             case 10:if(sa)return stop(Stop::unsupported);if(!b)put(rd,a);break;
@@ -64,6 +67,23 @@ StepResult step(EeCpu& c,EeMemory& m){
             case 0x11: if(rt||rd||sa)return stop(Stop::unsupported);c.hi=a;break;
             case 0x12: if(rs||rt||sa)return stop(Stop::unsupported);put(rd,c.lo);break;
             case 0x13: if(rt||rd||sa)return stop(Stop::unsupported);c.lo=a;break;
+            case 0x18:case 0x19:{
+                if(sa)return stop(Stop::unsupported);
+                const auto signed_word=[](U32 v){return std::int64_t(v)-(v&0x80000000u?0x100000000LL:0);};
+                U64 product=fn==0x18?U64(signed_word(U32(a))*signed_word(U32(b))):U64(U32(a))*U32(b);
+                c.lo=sx32(U32(product));c.hi=sx32(U32(product>>32));put(rd,c.lo);break;
+            }
+            case 0x1a:case 0x1b:{
+                if(sa||rd)return stop(Stop::unsupported);
+                const U32 x=U32(a),y=U32(b);U32 q=0,r=0;
+                if(fn==0x1b){q=y?x/y:0xffffffffu;r=y?x%y:x;}
+                else{
+                    const auto sw=[](U32 v){return std::int64_t(v)-(v&0x80000000u?0x100000000LL:0);};
+                    q=y?U32(sw(x)/sw(y)):(x&0x80000000u?1u:0xffffffffu);
+                    r=y?U32(sw(x)%sw(y)):x;
+                }
+                c.lo=sx32(q);c.hi=sx32(r);break;
+            }
             case 0x21: if(sa)return stop(Stop::unsupported);put(rd,sx32(U32(a)+U32(b)));break;
             case 0x23: if(sa)return stop(Stop::unsupported);put(rd,sx32(U32(a)-U32(b)));break;
             case 0x24: if(sa)return stop(Stop::unsupported);put(rd,a&b);break;
@@ -195,7 +215,23 @@ StepResult step(EeCpu& c,EeMemory& m){
             m.write(addr,data,8);break;
         }
         case 32:{const U32 v=m.read8(U32(a+sx16(imm)));put(rt,v&128?sx32(v|0xffffff00u):v);break;}
+        case 33:case 37:{
+            const U32 addr=U32(a+sx16(imm));if(addr&1)return stop(Stop::memory_fault);
+            const U32 v=m.read8(addr)|(U32(m.read8(addr+1))<<8);
+            put(rt,op==33?sx16(v):v);break;
+        }
         case 36:put(rt,m.read8(U32(a+sx16(imm))));break;
+        case 41:{
+            const U32 addr=U32(a+sx16(imm));if(addr&1)return stop(Stop::memory_fault);
+            const std::uint8_t bytes[]={std::uint8_t(b),std::uint8_t(b>>8)};
+            m.write(addr,bytes,2);break;
+        }
+        case 49:c.fpr[rt]=m.read32(U32(a+sx16(imm)));break;
+        case 57:{
+            const U32 addr=U32(a+sx16(imm)),v=c.fpr[rt];if(addr&3)return stop(Stop::memory_fault);
+            const std::uint8_t bytes[]={std::uint8_t(v),std::uint8_t(v>>8),std::uint8_t(v>>16),std::uint8_t(v>>24)};
+            m.write(addr,bytes,4);break;
+        }
         case 40:{const auto byte=std::uint8_t(b);m.write(U32(a+sx16(imm)),&byte,1);break;}
         case 35:put(rt,sx32(m.read32(U32(a+sx16(imm)))));break;
         case 39:put(rt,m.read32(U32(a+sx16(imm))));break;

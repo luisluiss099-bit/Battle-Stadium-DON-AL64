@@ -23,6 +23,9 @@ struct EeKernel {
     std::array<EeThread,32> threads{};
     std::uint32_t main_priority=64, current=1;
     std::uint64_t next_ticket=1;
+    // Virtual console defaults: Japanese, 4:3, UTC+09:00, OSD2 extended language.
+    std::uint32_t osd_config=(540u<<21)|(2u<<13);
+    std::array<std::uint8_t,4> osd_extended{{0,0,2,0}};
     static constexpr std::uint32_t syscall_table=0x00070000u;
     std::array<std::uint32_t,512> syscall_handlers{};
     struct IrqHandler {std::uint32_t pc=0,arg=0;};

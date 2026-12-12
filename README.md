@@ -1,4 +1,4 @@
-# Battle Stadium D.O.N AL64 — v0.0.16
+# Battle Stadium D.O.N AL64 — v0.0.17
 
 Independent Android Legacy static recompilation prototype targeting Android ARM64. Not a playable port. Android diagnostic APK uses the native reference runtime (not full static recompilation). No code from another Battle Stadium D.O.N port is included. Users must provide their own original PS2 game files locally. Do not commit the disc image, original executable, assets, generated game code or compiled game code.
 
@@ -29,30 +29,34 @@ Thanks to Muse for helping Luis connect GitHub.
 
 ## Android diagnostic APK
 
-Open [Actions](https://github.com/luisluiss099-bit/Battle-Stadium-DON-AL64/actions), select the successful AL64 Android diagnostic APK run and download its artifact ZIP. Extract the APK. The app opens a user-selected local raw ISO9660 or ELF and executes a bounded native reference diagnostic, showing stop reason and syscall trace. No assets bundled, no network permission. Debug signing key generated per CI run; uninstall prior diagnostic builds if signatures differ. v0.0.9 user device log confirmed 452064 steps before SetSyscall. v0.0.16 implements bounded guest handler registration and dispatch; BIOS-dependent memory is not emulated, and a handler accessing it will stop. Syscall traces now include arguments and return address. No v0.0.16 device test yet; no GS rendering, audio, controller input, IOP execution or full static recompiler. The APK is explicitly not the playable game.
+Open [Actions](https://github.com/luisluiss099-bit/Battle-Stadium-DON-AL64/actions), select the successful AL64 Android diagnostic APK run and download its artifact ZIP. Extract the APK. The app opens a user-selected local raw ISO9660 or ELF and executes a bounded native reference diagnostic, showing stop reason and syscall trace. No assets bundled, no network permission. Debug signing key generated per CI run; uninstall prior diagnostic builds if signatures differ. v0.0.9 user device log confirmed 452064 steps before SetSyscall. v0.0.17 implements bounded guest handler registration and dispatch; BIOS-dependent memory is not emulated, and a handler accessing it will stop. Syscall traces now include arguments and return address. No v0.0.17 device test yet; no GS rendering, audio, controller input, IOP execution or full static recompiler. The APK is explicitly not the playable game.
 
 SetSyscall ABI reference: https://psi-rockin.github.io/ps2tek/ . No host function pointers or real kernel privileges are exposed.
 
-## v0.0.16
+## v0.0.17
 
 Experimental guest-visible syscall table at 0x80070000 (synthetic layout), direct RAM aliases, guest handler execution in low kernel RAM, MOVZ/MOVN, branch-likely annul semantics, byte loads and disabled Timer 3 mode register. No actual BIOS, active timers or interrupt delivery. The local independent Python diagnostic with the original ELF reached 1,600,115 steps and first Timer 3 MMIO read after the two handler registrations and table scans; this is not an Android execution result. No playable build.
 
-## v0.0.16
+## v0.0.17
 
 Adds BLTZ/BGEZ and likely variants, plus Linux host probe artifact for local game tests without uploading original game data.
 
-## v0.0.16
+## v0.0.17
 
 64-bit immediate shifts, PCPYH/PCPYLD/PCPYUD and aligned LQ support, with five-million-step host probe budget.
 
-## v0.0.16
+## v0.0.17
 
 Deterministic EE timer/INTC register model, bounded HLE interrupt callback dispatch, CP0 status/EPC transfers, DI/EI and ERET. Not cycle accurate; no HBLANK/gated timers or nested syscalls in interrupts. v0.0.13 compiled C++ host probe on user ELF reached AddIntcHandler after 1,607,445 steps. No playable build.
 
-## v0.0.16
+## v0.0.17
 
 Writable ELF BSS ranges allow guest-supplied static stacks; priority zero accepted for SDK startup threads. Host probe logs the thread descriptor on failure. Variable 64-bit shifts added. v0.0.14 C++ host run against the original ELF reached CreateThread at 1,607,682 steps. Not playable.
 
-## v0.0.16
+## v0.0.17
 
 Implements ReferThreadStatus (48-byte guest structure), SleepThread, WakeupThread, CancelWakeupThread and EndOfHeap. v0.0.15 verified with original local ELF: stops at syscall 0x30 after 1,607,732 steps. The scheduler remains cooperative and stops when no runnable thread exists. No playable release yet.
+
+## v0.0.17
+
+Virtual console configuration (Japanese, 4:3, UTC+09:00 by default), integer multiply/divide and variable shifts, halfword and FPU memory operations. CI exports a tracked-source snapshot for reproducible local diagnostics without game data. v0.0.16 confirmed on original ELF through StartThread and WaitSema, stopping at GetOsdConfigParam after 1,607,869 steps.

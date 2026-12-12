@@ -59,6 +59,7 @@ const char* syscall_name(std::uint32_t id){
     case 0x3c:return "SetupThread";case 0x3d:return "SetupHeap";
     case 0x40:return "CreateSema";case 0x41:return "DeleteSema";case 0x42:return "SignalSema";
     case 0x44:return "WaitSema";case 0x45:return "PollSema";
+    case 0x4a:return "SetOsdConfigParam";case 0x4b:return "GetOsdConfigParam";case 0x6e:return "SetOsdConfigParam2";case 0x6f:return "GetOsdConfigParam2";
     case 0x64:return "FlushCache";case 0x74:return "SetSyscall";
     case 0x76:return "SifDmaStat";case 0x77:return "SifSetDma";case 0x78:return "SifSetDChain";
     case 0x79:return "SifSetReg";case 0x7a:return "SifGetReg";case 0x7f:return "GetMemorySize";
@@ -265,6 +266,15 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         else {result=0xffffffffu;}
         break;
     }
+    case 0x4a:case 0x4b:
+        if(!a||(a&3)||!in_ram(a,4))return KernelResult::invalid;
+        if(id==0x4a)k.osd_config=m.read32(a);else write_word(m,a,k.osd_config);
+        c.pc+=4;return KernelResult::handled;
+    case 0x6e:case 0x6f:
+        if(!a||b>4||d>4||b>4-d||!in_ram(a,b))return KernelResult::invalid;
+        if(id==0x6e){for(U32 i=0;i<b;++i)k.osd_extended[d+i]=m.read8(a+i);}
+        else m.write(a,k.osd_extended.data()+d,b);
+        c.pc+=4;return KernelResult::handled;
     case 0x64:
         // Synchronous unified RAM has no separate instruction/data caches.
         if(a!=0&&a!=2)return KernelResult::unsupported;

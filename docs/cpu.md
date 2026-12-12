@@ -66,3 +66,7 @@ Static stacks wholly inside writable BSS now accepted; all thread and main stack
 ## v0.0.16
 
 Thread status ABI, sleep/wakeup accounting and heap boundary query. Status writes are bounded to RAM and preserve initial/current priority separately. Reference: https://ps2dev.github.io/ps2sdk/kernel_8h.html and syscallnr.h. No interrupt-safe variants or full idle scheduling.
+
+## v0.0.17
+
+OSD settings implemented as mutable per-run state with bounded ConfigParam and Config2Param guest buffers. Defaults are virtual-console choices, not BIOS measurements. Added 32-bit MULT/MULTU/DIV/DIVU, variable shifts, LH/LHU/SH and LWC1/SWC1. Source snapshot exported by CI. Reference: https://ps2dev.github.io/ps2sdk/osd__config_8h.html .

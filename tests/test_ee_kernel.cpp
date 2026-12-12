@@ -91,5 +91,10 @@ int main(){
     check(handle_syscall(bss_kernel,q,m)==KernelResult::handled&&bss_kernel.threads[q.gpr[2].lo].priority==0);
     word(m,0x2208,0x6800);word(m,q.pc,12);q.gpr[3].lo=0x20;q.gpr[4].lo=0x2200;
     check(handle_syscall(bss_kernel,q,m)==KernelResult::invalid);
+    check(call(0x4b,0x3000)==KernelResult::handled&&m.read32(0x3000)==((540u<<21)|(2u<<13)));
+    word(m,0x3000,0x12345678);check(call(0x4a,0x3000)==KernelResult::handled);
+    check(call(0x4b,0x3004)==KernelResult::handled&&m.read32(0x3004)==0x12345678);
+    c.gpr[6].lo=0;check(call(0x6f,0x3010,4)==KernelResult::handled&&m.read32(0x3010)==0x00020000);
+    c.gpr[6].lo=3;check(call(0x6f,0x3010,2)==KernelResult::invalid);
     std::cout<<"Kernel diagnostic tests passed\n";
 }
