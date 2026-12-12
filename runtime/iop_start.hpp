@@ -3,6 +3,7 @@
 #include "iop_irx.hpp"
 #include "iop_sync.hpp"
 #include <optional>
+#include <cstring>
 namespace al64 {
 struct IopStartResult {
     enum class Stop {returned,import,bus,opcode,budget,quiescent,blocked,rpc_done};
@@ -29,6 +30,11 @@ class IopMachine {
     std::optional<ActiveRpc> active_rpc;
     static constexpr U rpc_return=0xffffffe0u;
     U sio2_control=0,stack_bottom;
+    U mc_command_handler=0,mc_device_handler=0,kelf_path_handler=0,cdvd_event=0;
+    struct DriverCall {IopCpu saved;std::string name;U device;bool add;};
+    std::map<std::string,U> drivers;
+    std::map<U,DriverCall> driver_calls;
+    static constexpr U driver_return=0xffffffd0u;
     std::map<U,IopImport> imports;
     std::map<std::string,Library> libraries;
     std::vector<std::pair<U,U>> images;
@@ -36,6 +42,10 @@ class IopMachine {
 public:
     explicit IopMachine(U bottom=0x1c0000):sync(bottom,0x1f0000,0,0),stack_bottom(bottom){}
     void set_sif_initialized(bool enabled){sif_initialized=enabled;}
+    U card_command_callback()const{return mc_command_handler;}
+    U card_device_callback()const{return mc_device_handler;}
+    U module_path_callback()const{return kelf_path_handler;}
+    bool has_driver(const std::string& name)const{return drivers.count(name)!=0;}
     struct RpcBinding {U server,buffer;};
     std::optional<RpcBinding> binding(U sid)const{for(const auto& [addr,srv]:servers)if(srv.sid==sid)return RpcBinding{addr,srv.buf};return {};}
     std::optional<RpcBinding> server_binding(U addr)const{auto it=servers.find(addr);if(it==servers.end())return {};return RpcBinding{addr,it->second.buf};}
@@ -70,8 +80,9 @@ public:
     IopStartResult out;
     auto snapshot=[&](){out.sio2_control=sio2_control;out.waiting=sync.waiting();for(auto& [name,lib]:libraries)out.libraries.emplace(name,lib.table);return out;};
     auto physical=[](U a){return a>=0x80000000&&a<0xc0000000?a&0x1fffffffu:a;};
-    auto read=[&](U a,unsigned n){a=physical(a);if(a==0x1f808268&&n==4)return sio2_control;if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");U v=0;for(unsigned i=0;i<n;++i)v|=U(ram[a+i])<<(8*i);return v;};
-    auto write=[&](U a,U v,unsigned n){a=physical(a);if(a==0x1f808268&&n==4){sio2_control=v&0xfffu;return;}if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");for(unsigned i=0;i<n;++i)ram[a+i]=B(v>>(8*i));};
+    U last_bus_address=0,last_bus_value=0;unsigned last_bus_width=0;bool last_bus_write=false;
+    auto read=[&](U a,unsigned n){a=physical(a);last_bus_address=a;last_bus_width=n;last_bus_write=false;if(a==0x1f808268&&n==4)return sio2_control;if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");U v=0;for(unsigned i=0;i<n;++i)v|=U(ram[a+i])<<(8*i);return v;};
+    auto write=[&](U a,U v,unsigned n){a=physical(a);last_bus_address=a;last_bus_value=v;last_bus_width=n;last_bus_write=true;if(a==0x1f808268&&n==4){sio2_control=v&0xfffu;return;}if(a&(n-1)||std::uint64_t(a)+n>ram.size())throw std::out_of_range("IOP bus");for(unsigned i=0;i<n;++i)ram[a+i]=B(v>>(8*i));};
     for(;out.steps<limit;++out.steps){
         if(!sync.schedule(intr_enabled)){
             out.waiting=sync.waiting();
@@ -79,6 +90,13 @@ public:
             return snapshot();
         }
         auto& c=sync.cpu();out.pc=c.pc;
+        if(c.pc==driver_return){
+            auto it=driver_calls.find(sync.current);
+            if(it==driver_calls.end()||c.delay){out.stop=IopStartResult::Stop::bus;out.detail="invalid driver return";return snapshot();}
+            auto call=it->second;driver_calls.erase(it);U result=c.r[2];
+            if(result==0){if(call.add)drivers.emplace(call.name,call.device);else drivers.erase(call.name);}
+            c=call.saved;IopSync::complete(c,result);continue;
+        }
         if(c.pc==rpc_return){
             if(!active_rpc||active_rpc->tid!=sync.current||c.delay){out.stop=IopStartResult::Stop::bus;out.detail="invalid RPC return";return snapshot();}
             out.result=c.r[2];c=active_rpc->saved;sync.park_rpc(active_rpc->queue);active_rpc.reset();out.stop=IopStartResult::Stop::rpc_done;return snapshot();
@@ -115,6 +133,44 @@ public:
                         check(mapped(a,20)&&!(a&3)&&(read(a,4)==0x41c00000u||std::any_of(libraries.begin(),libraries.end(),[&](const auto& item){return item.second.table==a;})));
                         write(a+10,(read(a+10,2)&~6u)|(b&6u),2);complete(0);continue;
                     }else if(imp.library=="sifman"&&imp.ordinal==29){complete(sif_initialized?1:0);continue;
+                    }else if(imp.library=="cdvdman"&&imp.ordinal==50&&a==0xfffffff5u){
+                        // sceCdSC(-11): shared event object initialized by CDVDMAN.
+                        if(!cdvd_event)cdvd_event=sync.create_event(2,0x29);
+                        complete(cdvd_event);continue;
+                    }else if(imp.library=="secrman"&&(imp.ordinal==4||imp.ordinal==5)){
+                        check(!a||(!(a&3)&&mapped(a,4)));
+                        if(imp.ordinal==4)mc_command_handler=a;else mc_device_handler=a;
+                        complete(c.r[2]);continue;
+                    }else if(imp.library=="modload"&&imp.ordinal==13){
+                        check(!a||(!(a&3)&&mapped(a,4)));kelf_path_handler=a;complete(c.r[2]);continue;
+                    }else if(imp.library=="ioman"&&(imp.ordinal==20||imp.ordinal==21)){
+                        const bool add=imp.ordinal==20;
+                        check(!driver_calls.count(sync.current));
+                        if(add)check(mapped(a,20)&&!(a&3));
+                        U p=add?read(a,4):a;std::string name;
+                        for(unsigned j=0;j<32;++j){check(mapped(p+j,1));auto ch=read(p+j,1);if(!ch)break;name+=char(ch);}
+                        check(!name.empty()&&name.size()<32);
+                        auto found=drivers.find(name);
+                        if((add&&found!=drivers.end())||(!add&&found==drivers.end())){complete(0xffffffffu);continue;}
+                        U device=add?a:found->second,ops=read(device+16,4);
+                        check(mapped(ops,8)&&!(ops&3));U fn=read(ops+(add?0:4),4);
+                        check(mapped(fn,4)&&!(fn&3));
+                        driver_calls.emplace(sync.current,DriverCall{c,name,device,add});
+                        if(c.load_reg)c.r[c.load_reg]=c.load_value;c.load_reg=0;
+                        c.r[4]=device;c.r[31]=driver_return;c.pc=fn;continue;
+                    }else if(imp.library=="sysclib"){
+                        auto range=[&](U p,U n){return p<=ram.size()&&n<=ram.size()-p;};
+                        switch(imp.ordinal){
+                        case 22:case 29:{
+                            U lim=imp.ordinal==29?d:static_cast<U>(ram.size());U result=0;bool ended=lim==0;
+                            for(U j=0;j<lim;++j){check(range(a,j+1)&&range(b,j+1));U x=ram[a+j],y=ram[b+j];if(x!=y){result=x-y;ended=true;break;}if(!x){ended=true;break;}if(j+1==lim&&imp.ordinal==29)ended=true;}
+                            check(ended);complete(result);continue;
+                        }
+                        case 27:{check(a<ram.size());auto end=std::find(ram.begin()+a,ram.end(),0);check(end!=ram.end());complete(U(end-(ram.begin()+a)));continue;}
+                        case 14:check(range(a,d));std::fill_n(ram.begin()+a,d,B(b));complete(a);continue;
+                        case 12:case 13:check(range(a,d)&&range(b,d));std::memmove(ram.data()+a,ram.data()+b,d);complete(a);continue;
+                        case 11:{check(range(a,d)&&range(b,d));int v=std::memcmp(ram.data()+a,ram.data()+b,d);complete(U(v<0?-1:v>0?1:0));continue;}
+                        }
                     }else if(imp.library=="sifcmd"){
                         switch(imp.ordinal){
                         case 14:check(sif_initialized&&a==0);rpc_initialized=true;complete(0);continue;
@@ -174,7 +230,7 @@ public:
             out.stop=IopStartResult::Stop::import;out.detail=imp.library+":"+std::to_string(imp.ordinal)+" a0="+std::to_string(c.r[4])+" a1="+std::to_string(c.r[5]);return snapshot();
         }
         if(!mapped(c.pc,4)){out.stop=IopStartResult::Stop::bus;out.detail="PC outside loaded modules";return snapshot();}
-        auto s=c.step(read,write);if(s!=IopCpu::Stop::none){out.stop=s==IopCpu::Stop::bus?IopStartResult::Stop::bus:IopStartResult::Stop::opcode;return snapshot();}
+        auto s=c.step(read,write);if(s!=IopCpu::Stop::none){out.stop=s==IopCpu::Stop::bus?IopStartResult::Stop::bus:IopStartResult::Stop::opcode;if(s==IopCpu::Stop::bus)out.detail=std::string(last_bus_write?"write":"read")+" address="+std::to_string(last_bus_address)+" width="+std::to_string(last_bus_width)+" value="+std::to_string(last_bus_value);return snapshot();}
     }
     out.pc=sync.cpu().pc;return snapshot();
     }

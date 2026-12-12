@@ -58,5 +58,27 @@ int main(){
     std::string err;auto bytes=rpc.invoke(bind->server,3,{7,0,0,0},4,4,ram,err);check(bytes&&*bytes==std::vector<B>({10,0,0,0}));
     bytes=rpc.invoke(bind->server,5,{11,0,0,0},4,4,ram,err);check(bytes&&*bytes==std::vector<B>({16,0,0,0}));
     check(!rpc.invoke(bind->server,0,{},4,4,ram,err));
+    // Register memory-card callbacks and exercise driver init/deinit code.
+    IopMachine mc;IopImage v;v.base=v.entry=0x40000;v.name="cardtest";v.bytes.resize(0x500);
+    auto ins=[&](U p,U w){put(v.bytes,p,w);};
+    auto addimp=[&](U p,const char* lib,U ord){v.imports.emplace(v.base+p,IopImport{lib,0x101,std::uint16_t(ord)});};
+    addimp(0x300,"secrman",4);addimp(0x308,"secrman",5);addimp(0x310,"modload",13);addimp(0x318,"ioman",20);addimp(0x320,"ioman",21);addimp(0x328,"sysclib",14);addimp(0x330,"cdvdman",50);
+    ins(0,0x03e08021);U off=4;
+    auto arg=[&](U reg,U value){ins(off,0x3c000000|(reg<<16)|(value>>16));off+=4;ins(off,0x34000000|(reg<<21)|(reg<<16)|(value&65535));off+=4;};
+    auto call=[&](U p){ins(off,jal(v.base+p));off+=4;ins(off,0);off+=4;};
+    arg(4,v.base+0x200);call(0x300);arg(4,v.base+0x220);call(0x308);arg(4,v.base+0x200);call(0x310);
+    arg(4,v.base+0x410);arg(5,0x5a);arg(6,4);call(0x328);
+    arg(4,v.base+0x380);call(0x318);arg(4,0xfffffff5u);call(0x330);
+    ins(off,0x02000008);ins(off+4,0x24020002);
+    // init callback writes a marker through the guest device descriptor.
+    ins(0x200,0x24080077);ins(0x204,0xac880008);ins(0x208,0x03e00008);ins(0x20c,0x24020000);
+    ins(0x220,0x24080055);ins(0x224,0xac880008);ins(0x228,0x03e00008);ins(0x22c,0x24020000);
+    ins(0x380,v.base+0x3c0);ins(0x390,v.base+0x3a0);ins(0x3a0,v.base+0x200);ins(0x3a4,v.base+0x220);v.bytes[0x3c0]='m';v.bytes[0x3c1]='c';
+    x=mc.load(v,ram);check(x.stop==IopStartResult::Stop::returned&&x.result==2&&mc.has_driver("mc"));
+    check(mc.card_command_callback()==v.base+0x200&&mc.card_device_callback()==v.base+0x220&&mc.module_path_callback()==v.base+0x200);
+    check(ram[v.base+0x388]==0x77&&ram[v.base+0x410]==0x5a&&ram[v.base+0x413]==0x5a);
+    IopImage del;del.base=del.entry=0x42000;del.name="delete";del.bytes.resize(64);
+    put(del.bytes,0,0x03e08021);put(del.bytes,4,0x3c040004);put(del.bytes,8,0x348403c0);put(del.bytes,12,jal(del.base+0x30));put(del.bytes,16,0);put(del.bytes,20,0x02000008);put(del.bytes,24,0);
+    del.imports.emplace(del.base+0x30,IopImport{"ioman",0x101,21});x=mc.load(del,ram);check(x.stop==IopStartResult::Stop::returned&&x.result==0&&!mc.has_driver("mc")&&ram[v.base+0x388]==0x55);
     std::cout<<"IOP event/semaphore scheduler, resident linking and guest RPC callback checks passed\n";
 }
