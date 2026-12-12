@@ -22,3 +22,9 @@ ADD.S, SUB.S, MUL.S, DIV.S, ADDA.S, SUBA.S, MULA.S use a restricted host floatin
 The submitted ELF has ADDA.S at 0x00100110 and contains SetupThread (0x3c) / SetupHeap (0x3d) calls. These are static observations until the updated probe is run on the local original. No game bytes committed.
 
 References for semantics: https://israpps.github.io/ps2tek/PS2/EE/ and https://ps2dev.github.io/ps2sdk/syscallnr_8h.html . Independent code, no source from another port.
+
+## v0.0.6 — boot kernel diagnostic
+
+LD and SD support aligned 64-bit RAM accesses. A single-thread diagnostic kernel handles SetupThread (0x3c), SetupHeap (0x3d) and GetMemorySize (0x7f). The automatic stack policy follows the documented returned pointer (RAM end minus requested size) and reserves a conservative additional descending-stack range below it; the heap cannot overlap that range or the loaded ELF. This is an explicit experimental policy, not a BIOS-verified stack layout. Only zero argc is supported. Other services (including SetSyscall, scheduler, heap allocator, interrupts and BIOS patches) stop; no success is fabricated for them. Kernel return registers and PC are updated only for handled calls. No kernel calls from delay slots. Source for ABI: https://ps2dev.github.io/ps2sdk/kernel_8h.html and https://psi-rockin.github.io/ps2tek/index.html (EE syscalls). No code from other ports.
+
+The original local ELF contains SetupThread with automatic stack and 512 KiB size, followed by SetupHeap with automatic size. The new probe can try both; real execution of the updated C++ path must be separately verified.

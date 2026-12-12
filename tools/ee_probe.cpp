@@ -1,4 +1,5 @@
 #include "ee_cpu.hpp"
+#include "ee_kernel.hpp"
 #include <fstream>
 #include <iostream>
 #include <iomanip>
@@ -15,8 +16,15 @@ int main(int argc,char**argv){
         f.seekg(0);std::vector<std::uint8_t> b(static_cast<std::size_t>(size));
         if(!f.read(reinterpret_cast<char*>(b.data()),size))throw std::runtime_error("cannot read ELF");
         auto image=al64::load_elf(b);al64::EeCpu cpu;cpu.pc=image.entry;
+        al64::EeKernel kernel(image.image_end);
         for(unsigned long n=0;n<count;++n){
             auto s=al64::step(cpu,image.memory);
+            if(s.stop==al64::Stop::syscall){
+                const auto id=cpu.gpr[3].lo;
+                const auto k=al64::handle_syscall(kernel,cpu,image.memory);
+                std::cout<<"syscall=0x"<<std::hex<<id<<" pc=0x"<<s.pc<<" result="<<static_cast<int>(k)<<" v0=0x"<<cpu.gpr[2].lo<<std::dec<<" steps="<<n<<"\n";
+                if(k==al64::KernelResult::handled)continue;
+            }
             if(s.stop!=al64::Stop::none){
                 std::cout<<"steps="<<n<<" stop="<<static_cast<int>(s.stop)<<" pc=0x"<<std::hex<<s.pc
                          <<" word=0x"<<s.word<<" delay="<<cpu.delay<<"\n";

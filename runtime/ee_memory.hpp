@@ -42,6 +42,7 @@ struct LoadedElf {
     EeMemory memory;
     std::uint32_t entry;
     std::size_t segments;
+    std::uint32_t image_end=0;
 };
 LoadedElf load_elf(const std::vector<std::uint8_t>& file);
 }

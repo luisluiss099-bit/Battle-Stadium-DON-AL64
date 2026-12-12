@@ -130,6 +130,19 @@ StepResult step(EeCpu& c,EeMemory& m){
             for(unsigned j=0;j<8;++j){data[j]=std::uint8_t(b>>(j*8));data[j+8]=std::uint8_t(c.gpr[rt].hi>>(j*8));}
             m.write(addr,data,16);break;
         }
+        case 55:{
+            const U32 addr=U32(a+sx16(imm));
+            if(addr&7)return stop(Stop::memory_fault);
+            const U64 low=m.read32(addr),high=m.read32(addr+4);
+            put(rt,low|(high<<32));break;
+        }
+        case 63:{
+            const U32 addr=U32(a+sx16(imm));
+            if(addr&7)return stop(Stop::memory_fault);
+            std::uint8_t data[8];
+            for(unsigned j=0;j<8;++j)data[j]=std::uint8_t(b>>(j*8));
+            m.write(addr,data,8);break;
+        }
         case 40:{const auto byte=std::uint8_t(b);m.write(U32(a+sx16(imm)),&byte,1);break;}
         case 35:put(rt,sx32(m.read32(U32(a+sx16(imm)))));break;
         case 39:put(rt,m.read32(U32(a+sx16(imm))));break;

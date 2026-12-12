@@ -1,4 +1,4 @@
-# Battle Stadium D.O.N AL64 — v0.0.2
+# Battle Stadium D.O.N AL64 — v0.0.6
 
 Independent Android Legacy static recompilation prototype targeting Android ARM64. Not a playable port or APK. No code from another Battle Stadium D.O.N port is included. Users must provide their own original PS2 game files locally. Do not commit the disc image, original executable, assets, generated game code or compiled game code.
 
@@ -12,6 +12,10 @@ Reference disc: SLPS-25675, SYSTEM.CNF version 1.02, NTSC.
     readelf -h entry-arm64.o
 
 The generator reads the ELF entry segment and translates a narrow straight-line subset of R5900 instructions (PADDUW, MTHI/MTLO, MTHI1/MTLO1, NOP). It stops at unsupported instructions. Generated C++ and object files remain local. On the submitted original executable, the earlier prototype translated 33 instructions; the first unsupported instruction is at 0x0010008c. AArch64 object generation does not establish Android execution or full CPU correctness.
+
+## Native diagnostics
+
+See [CPU and kernel development notes](docs/cpu.md) for C++ runtime, synthetic tests, and the local ELF probe. Android CI builds a static library, not an APK. Kernel support is experimental.
 
 ## Next
 

@@ -46,6 +46,7 @@ LoadedElf load_elf(const std::vector<std::uint8_t>& b) {
     if (!executable_entry) throw std::invalid_argument("entry not in executable file-backed segment");
     LoadedElf image{EeMemory{},entry,segments.size()};
     for (const auto& s:segments) {
+        image.image_end=std::max(image.image_end,s.addr+s.memsz);
         image.memory.write(s.addr,b.data()+s.off,s.filesz);
         image.memory.zero(s.addr+s.filesz,s.memsz-s.filesz);
     }
