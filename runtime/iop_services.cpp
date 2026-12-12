@@ -186,13 +186,22 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
                 if(Q(base)+size>module_stack_base)throw std::runtime_error("IOP module heap exhausted");
                 alloc.emplace(base,size);
                 auto image=relocate_irx(raw,base);machine.set_sif_initialized(rpc_ready_);auto startup=machine.load(image,ram,args);
-                if((startup.stop!=IopStartResult::Stop::returned&&startup.stop!=IopStartResult::Stop::quiescent)||(startup.result!=0&&startup.result!=2)){
-                    last_error_="IRX "+image.name+" steps="+std::to_string(startup.steps)+" stop="+std::to_string(static_cast<int>(startup.stop))+" result="+std::to_string(startup.result)+" "+startup.detail;return {};
+                if(startup.clean_duplicate_exit&&machine_){
+                    // Only duplicate export registration and balanced IRQ suspension ran,
+                    // no other thread ran,
+                    // and all writes stayed in the candidate image/main stack.
+                    // The original entry returned MODULE_NO_RESIDENT_END. Discard
+                    // its transient state, retain the first resident library, and
+                    // report the actual module entry result and transient ID.
+                    put(result,0,next_module_id_++);put(result,4,startup.result);
+                }else{
+                    if((startup.stop!=IopStartResult::Stop::returned&&startup.stop!=IopStartResult::Stop::quiescent)||(startup.result!=0&&startup.result!=2)){
+                        last_error_="IRX "+image.name+" steps="+std::to_string(startup.steps)+" stop="+std::to_string(static_cast<int>(startup.stop))+" result="+std::to_string(startup.result)+" "+startup.detail;return {};
+                    }
+                    if(!machine.flush_dma(ee)){last_error_="SIF0 receive chain not armed";return {};}
+                    machine_=std::move(machine);ram_=std::move(ram);allocations_=std::move(alloc);
+                    const U id=next_module_id_++;resident_modules_.emplace(base,id);put(result,0,id);put(result,4,startup.result);
                 }
-                // Resident and removable-resident entry returns both retain the module; unloading is not implemented.
-                if(!machine.flush_dma(ee)){last_error_="SIF0 receive chain not armed";return {};}
-                machine_=std::move(machine);ram_=std::move(ram);allocations_=std::move(alloc);
-                const U id=next_module_id_++;resident_modules_.emplace(base,id);put(result,0,id);put(result,4,startup.result);
             }catch(const std::exception& e){last_error_=e.what();return {};}
         }else if(dynamic){
             auto machine=*machine_;auto ram=ram_;

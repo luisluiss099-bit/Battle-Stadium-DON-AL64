@@ -33,6 +33,7 @@ struct EeKernel {
     std::array<IrqHandler,15> irq_handlers{};
     std::array<IrqHandler,10> dma_handlers{};
     std::optional<IopServices> iop;
+    std::string debug_log;
     bool irq_active=false;
     EeCpu irq_saved{};
     bool custom_active=false;

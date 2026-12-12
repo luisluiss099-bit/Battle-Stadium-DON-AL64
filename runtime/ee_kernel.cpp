@@ -64,7 +64,7 @@ const char* syscall_name(std::uint32_t id){
     case 0x4a:return "SetOsdConfigParam";case 0x4b:return "GetOsdConfigParam";case 0x6e:return "SetOsdConfigParam2";case 0x6f:return "GetOsdConfigParam2";
     case 0x64:return "FlushCache";case 0x74:return "SetSyscall";
     case 0x76:return "SifDmaStat";case 0x77:return "SifSetDma";case 0x78:return "SifSetDChain";
-    case 0x79:return "SifSetReg";case 0x7a:return "SifGetReg";case 0x7f:return "GetMemorySize";
+    case 0x79:return "SifSetReg";case 0x7a:return "SifGetReg";case 0x7c:return "Deci2Call";case 0x7f:return "GetMemorySize";
     default:return "unknown";
     }
 }
@@ -333,6 +333,15 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     case 0x79:case 0x7a:
         if(!EeSifRegisters::known(a)||(id==0x79&&a==2))return KernelResult::unsupported;
         result=id==0x79?m.sif().set(a,b):m.sif().get(a);break;
+    case 0x7c:{
+        // DECI2 kputs only: bounded local logging, no remote debug transport.
+        if(a!=0x10||!b||(b&3)||!in_ram(b,4))return KernelResult::unsupported;
+        const U32 addr=m.read32(b);if(!addr||!in_ram(addr,1))return KernelResult::invalid;
+        std::string message;bool terminated=false;
+        for(U32 i=0;i<4096&&in_ram(addr,i+1);++i){auto ch=m.read8(addr+i);if(!ch){terminated=true;break;}message+=char(ch);}
+        if(!terminated)return KernelResult::invalid;
+        k.debug_log+=message;if(k.debug_log.size()>16384)k.debug_log.erase(0,k.debug_log.size()-16384);result=1;break;
+    }
     case 0x7f:result=ram_end;break;
     default:return KernelResult::unsupported;
     }

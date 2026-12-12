@@ -38,9 +38,17 @@ int main(){
     x=m.load(b,ram);check(x.stop==IopStartResult::Stop::returned&&x.result==42&&x.libraries.count("lib"));
     invalid=false;try{m.load(a,ram);}catch(const std::exception&){invalid=true;}check(invalid);
     IopImage duplicate;duplicate.base=duplicate.entry=0x23000;duplicate.name="duplicate";duplicate.bytes.resize(256);
-    put(duplicate.bytes,0,0x03e08021);put(duplicate.bytes,4,0x3c040002);put(duplicate.bytes,8,0x34843080);put(duplicate.bytes,12,jal(duplicate.base+0x60));put(duplicate.bytes,16,0);put(duplicate.bytes,20,0x02000008);put(duplicate.bytes,24,0);
+    put(duplicate.bytes,0,0x03e08021);put(duplicate.bytes,4,0x3c040002);put(duplicate.bytes,8,0x34843080);put(duplicate.bytes,12,jal(duplicate.base+0x60));put(duplicate.bytes,16,0);put(duplicate.bytes,20,0x02000008);put(duplicate.bytes,24,0x24020001);
     duplicate.imports.emplace(duplicate.base+0x60,IopImport{"loadcore",0x101,6});put(duplicate.bytes,0x80,0x41c00000);put(duplicate.bytes,0x88,0x101);duplicate.bytes[0x8c]='l';duplicate.bytes[0x8d]='i';duplicate.bytes[0x8e]='b';
-    x=m.load(duplicate,ram);check(x.stop==IopStartResult::Stop::returned&&x.result==0xffffffffu&&x.libraries.at("lib")==a.base+0x80);
+    auto candidate=m;auto candidate_ram=ram;
+    x=candidate.load(duplicate,candidate_ram);check(x.stop==IopStartResult::Stop::returned&&x.result==1&&x.clean_duplicate_exit&&x.libraries.at("lib")==a.base+0x80);
+    // A write outside the candidate image/stack must prevent transactional discard.
+    put(duplicate.bytes,20,0xac001000);put(duplicate.bytes,24,0x02000008);put(duplicate.bytes,28,0x24020001);
+    candidate=m;candidate_ram=ram;x=candidate.load(duplicate,candidate_ram);
+    check(x.stop==IopStartResult::Stop::returned&&x.result==1&&!x.clean_duplicate_exit);
+    IopSync vbwait(0x1c0000,0x1f0000,0x20000,0);vbwait.cpu().r[31]=0x20010;vbwait.wait_vblank(1);
+    check(!vbwait.schedule()&&vbwait.has_vblank(1));vbwait.signal_vblank(0);check(!vbwait.schedule());
+    vbwait.signal_vblank(1);check(vbwait.schedule()&&vbwait.cpu().pc==0x20010);
     // A real guest RPC server thread registers a handler, parks, then
     // handles two requests in its saved CPU context. No host result stub.
     IopMachine rpc;rpc.set_sif_initialized(true);IopImage q;q.base=q.entry=0x30000;q.name="rpc";q.bytes.resize(0x600);

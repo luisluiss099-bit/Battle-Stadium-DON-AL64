@@ -105,5 +105,8 @@ int main(){
     check(call(0x79,0x80000001,0x6000)==KernelResult::handled);
     check(call(0x7a,0x80000001)==KernelResult::handled&&c.gpr[2].lo==0x6000);
     check(call(0x7a,4)==KernelResult::handled&&c.gpr[2].lo==0);
+    word(m,0x3000,0x3010);const std::uint8_t msg[]={'a','b','c',0};m.write(0x3010,msg,4);
+    check(call(0x7c,0x10,0x3000)==KernelResult::handled&&explicit_k.debug_log=="abc"&&c.gpr[2].lo==1);
+    check(call(0x7c,0x11,0x3000)==KernelResult::unsupported);
     std::cout<<"Kernel diagnostic tests passed\n";
 }
