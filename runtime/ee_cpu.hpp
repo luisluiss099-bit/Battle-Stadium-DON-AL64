@@ -9,6 +9,7 @@ struct EeCpu {
     std::uint64_t hi=0,lo=0,hi1=0,lo1=0;
     std::uint32_t sa_bits=0;
     std::array<std::uint32_t,32> fpr{};
+    std::uint32_t fpu_acc=0, fcr31=0;
     std::uint32_t pc=0;
     bool delay=false;
     std::uint32_t target=0;

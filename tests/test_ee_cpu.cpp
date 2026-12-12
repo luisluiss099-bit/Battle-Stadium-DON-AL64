@@ -45,5 +45,26 @@ int main(){
     check(step(c,m).stop==Stop::none&&c.sa_bits==48);
     check(step(c,m).stop==Stop::none&&c.fpr[12]==0x80000005u);
     check(step(c,m).stop==Stop::none&&c.gpr[8].lo==0xffffffff80000005ULL);
+    auto cop=[&](U32 ft,U32 fs,U32 fd,U32 fn){return (17u<<26)|(16u<<21)|(ft<<16)|(fs<<11)|(fd<<6)|fn;};
+    c.fpr[1]=0x3fc00000u;c.fpr[2]=0x40000000u;
+    word(m,0x1040,cop(2,1,3,0)); // 1.5 + 2
+    word(m,0x1044,cop(2,1,0,0x18)); // accumulator
+    word(m,0x1048,cop(2,1,4,2)); // 1.5 * 2
+    word(m,0x104c,cop(2,1,5,3)); // 1.5 / 2
+    word(m,0x1050,cop(0,1,6,7)); // negate
+    word(m,0x1054,0x0000040f); // SYNC variant
+    word(m,0x1058,(17u<<26)|(6u<<21)|(31u<<11)); // CTC1 zero
+    word(m,0x105c,i(31,0,5,0x300)); // SQ
+    word(m,0x1060,i(40,0,7,0x310)); // SB
+    for(int n=0;n<9;++n)check(step(c,m).stop==Stop::none);
+    check(c.fpr[3]==0x40600000u&&c.fpu_acc==0x40600000u&&c.fpr[4]==0x40400000u);
+    check(c.fpr[5]==0x3f400000u&&c.fpr[6]==0xbfc00000u);
+    check(m.read32(0x300)==0xffffffffu&&m.read32(0x30c)==0xffffffffu&&m.read8(0x310)==5);
+    c.fpr[2]=0;word(m,0x1064,cop(2,1,5,3));
+    check(step(c,m).stop==Stop::unsupported&&c.pc==0x1064&&c.fpr[5]==0x3f400000u);
+    c.fpr[2]=0x7f800000u;word(m,0x1064,cop(2,1,5,0));
+    check(step(c,m).stop==Stop::unsupported&&c.pc==0x1064);
+    c.fpr[2]=1;check(step(c,m).stop==Stop::unsupported);
+    word(m,0x1064,i(31,0,5,0x301));check(step(c,m).stop==Stop::unsupported);
     std::cout<<"EE CPU checks passed\n";
 }

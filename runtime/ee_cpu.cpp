@@ -1,11 +1,33 @@
 #include "ee_cpu.hpp"
 #include <limits>
+#include <cmath>
+#include <cstring>
 namespace al64 {
 namespace {
 using U32=std::uint32_t; using U64=std::uint64_t;
 U64 sx32(U32 x){return U64(x) | ((x&0x80000000u)?0xffffffff00000000ULL:0);}
 U64 sx16(U32 x){return U64(x&0xffffu) | ((x&0x8000u)?0xffffffffffff0000ULL:0);}
 bool lt(U64 a,U64 b){return (a^(1ULL<<63))<(b^(1ULL<<63));}
+// Diagnostic subset only: ordinary IEEE finite values, excluding subnormal
+// inputs/results and inexact operations. EE flags and non-IEEE extrema are
+// not modelled. Unsupported inputs stop before changing architectural state.
+bool normal_or_zero(U32 x) {
+    const U32 exponent=x&0x7f800000u;
+    return exponent!=0x7f800000u && (exponent!=0 || !(x&0x007fffffu));
+}
+float as_float(U32 x){float f;std::memcpy(&f,&x,4);return f;}
+U32 bits(float f){U32 x;std::memcpy(&x,&f,4);return x;}
+bool arithmetic(U32 a,U32 b,U32 op,U32& result){
+    static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559);
+    if(!normal_or_zero(a)||!normal_or_zero(b))return false;
+    double x=as_float(a),y=as_float(b),z=0;
+    switch(op){case 0:z=x+y;break;case 1:z=x-y;break;case 2:z=x*y;break;
+        case 3:if(y==0)return false;z=x/y;break;default:return false;}
+    if(!std::isfinite(z)||std::fabs(z)>std::numeric_limits<float>::max())return false;
+    float f=static_cast<float>(z);
+    if(double(f)!=z||!normal_or_zero(bits(f)))return false;
+    result=bits(f);return true;
+}
 U64 satpair(U64 a,U64 b){
     U64 result=0;
     for(unsigned i=0;i<2;++i){U64 sum=U32(a>>(32*i))+U64(U32(b>>(32*i)));
@@ -34,6 +56,7 @@ StepResult step(EeCpu& c,EeMemory& m){
             case 8: if(rt||rd||sa)return stop(Stop::unsupported);jump(U32(a));break;
             case 9: if(rt||sa)return stop(Stop::unsupported);put(rd,sx32(p+8));jump(U32(a));break;
             case 12: return stop(Stop::syscall);
+            case 15: if(rs||rt||rd||(sa!=0&&sa!=16))return stop(Stop::unsupported);break; // synchronous RAM-only reference
             case 0x10: if(rs||rt||sa)return stop(Stop::unsupported);put(rd,c.hi);break;
             case 0x11: if(rt||rd||sa)return stop(Stop::unsupported);c.hi=a;break;
             case 0x12: if(rs||rt||sa)return stop(Stop::unsupported);put(rd,c.lo);break;
@@ -56,11 +79,27 @@ StepResult step(EeCpu& c,EeMemory& m){
             else return stop(Stop::unsupported);
             break;
         case 17:
-            // Raw register transfer only, no arithmetic or FPU timing.
-            if((w&0x7ff)!=0)return stop(Stop::unsupported);
-            if(rs==4)c.fpr[rd]=U32(b);
-            else if(rs==0)put(rt,sx32(c.fpr[rd]));
-            else return stop(Stop::unsupported);
+            if(rs==16){
+                const U32 x=c.fpr[rd],y=c.fpr[rt];U32 result=0;
+                if(fn==5||fn==6||fn==7){
+                    if(rt)return stop(Stop::unsupported);
+                    result=fn==5?(x&0x7fffffffu):fn==7?(x^0x80000000u):x;
+                    c.fpr[sa]=result;
+                }else if(fn<=3){
+                    if(!arithmetic(x,y,fn,result))return stop(Stop::unsupported);
+                    c.fpr[sa]=result;
+                }else if(fn>=0x18&&fn<=0x1a){
+                    if(sa||!arithmetic(x,y,fn-0x18,result))return stop(Stop::unsupported);
+                    c.fpu_acc=result;
+                }else return stop(Stop::unsupported);
+            }else{
+                if((w&0x7ff)!=0)return stop(Stop::unsupported);
+                if(rs==4)c.fpr[rd]=U32(b);
+                else if(rs==0)put(rt,sx32(c.fpr[rd]));
+                else if(rs==6&&rd==31&&U32(b)==0)c.fcr31=0;
+                else if(rs==2&&rd==31)put(rt,sx32(c.fcr31));
+                else return stop(Stop::unsupported);
+            }
             break;
         case 2:jump(((p+4)&0xf0000000u)|((w&0x03ffffffu)<<2));break;
         case 3:put(31,sx32(p+8));jump(((p+4)&0xf0000000u)|((w&0x03ffffffu)<<2));break;
@@ -84,6 +123,14 @@ StepResult step(EeCpu& c,EeMemory& m){
                 if(fn==0x11)c.hi1=a;else c.lo1=a;
             }else return stop(Stop::unsupported);
             break;
+        case 31:{
+            const U32 addr=U32(a+sx16(imm));
+            if(addr&15)return stop(Stop::unsupported);
+            std::uint8_t data[16];
+            for(unsigned j=0;j<8;++j){data[j]=std::uint8_t(b>>(j*8));data[j+8]=std::uint8_t(c.gpr[rt].hi>>(j*8));}
+            m.write(addr,data,16);break;
+        }
+        case 40:{const auto byte=std::uint8_t(b);m.write(U32(a+sx16(imm)),&byte,1);break;}
         case 35:put(rt,sx32(m.read32(U32(a+sx16(imm)))));break;
         case 39:put(rt,m.read32(U32(a+sx16(imm))));break;
         case 43:{

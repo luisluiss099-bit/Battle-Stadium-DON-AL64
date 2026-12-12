@@ -19,7 +19,13 @@ int main(int argc,char**argv){
             auto s=al64::step(cpu,image.memory);
             if(s.stop!=al64::Stop::none){
                 std::cout<<"steps="<<n<<" stop="<<static_cast<int>(s.stop)<<" pc=0x"<<std::hex<<s.pc
-                         <<" word=0x"<<s.word<<" delay="<<cpu.delay<<"\n";return 1;
+                         <<" word=0x"<<s.word<<" delay="<<cpu.delay<<"\n";
+                if(s.stop==al64::Stop::syscall){
+                    std::cout<<"syscall=0x"<<cpu.gpr[3].lo;
+                    for(unsigned reg=4;reg<=8;++reg)std::cout<<" arg"<<reg-4<<"=0x"<<cpu.gpr[reg].lo;
+                    std::cout<<"\n";
+                }
+                return 1;
             }
         }
         std::cout<<"step budget reached: "<<count<<" pc=0x"<<std::hex<<cpu.pc<<"\n";
