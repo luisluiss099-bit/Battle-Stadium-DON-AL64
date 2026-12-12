@@ -1,9 +1,11 @@
 #include "ee_cpu.hpp"
 #include <stdexcept>
 #include <iostream>
+#include <string>
 using namespace al64;
 using U32=std::uint32_t;
-void check(bool b){if(!b)throw std::runtime_error("CPU check failed");}
+void check_at(bool b,int line){if(!b)throw std::runtime_error("CPU check failed at line "+std::to_string(line));}
+#define check(b) check_at((b),__LINE__)
 void word(EeMemory& m,U32 p,U32 v){const std::uint8_t b[]={std::uint8_t(v),std::uint8_t(v>>8),std::uint8_t(v>>16),std::uint8_t(v>>24)};m.write(p,b,4);}
 U32 i(U32 op,U32 s,U32 t,U32 imm){return(op<<26)|(s<<21)|(t<<16)|(imm&65535);}
 U32 r(U32 s,U32 t,U32 d,U32 fn){return(s<<21)|(t<<16)|(d<<11)|fn;}
@@ -24,7 +26,7 @@ int main(){
     check(c.gpr[2].lo==~0ULL&&c.gpr[3].lo==5&&c.gpr[4].lo==7&&m.read32(0x200)==0xffffffffu);
     check(step(c,m).stop==Stop::syscall&&c.pc==0x1024);
     word(m,0x1024,i(35,0,2,1));check(step(c,m).stop==Stop::memory_fault&&c.pc==0x1024);
-    word(m,0x1024,0xffffffff);check(step(c,m).stop==Stop::unsupported);
+    word(m,0x1024,0x48000000);check(step(c,m).stop==Stop::unsupported); // COP2 not implemented
     // PADDUW saturates each lane independently, including aliased destination.
     c.gpr[5]={0x00000001ffffffffULL,0x8000000000000002ULL};
     c.gpr[6]={0x0000000200000001ULL,0x8000000000000003ULL};
