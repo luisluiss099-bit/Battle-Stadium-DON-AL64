@@ -99,5 +99,15 @@ int main(){
     pair(64|(2ULL<<14)|(20ULL<<20)|(2ULL<<26)|(1ULL<<30)|(1ULL<<34)|(1ULL<<35)|(80ULL<<37)|(1ULL<<61),6);pair(0x113,0);pair(0x80808080,1);
     pair(0,3);pair(0,5);pair(64,3);pair(64,5);pair(32ULL<<16,3);pair(64ULL<<16,5);indexed.gif_packet(p.data(),p.size()/16);
     check(indexed.framebuffer_pixel(0,1,2,0)==0x80000002&&indexed.framebuffer_pixel(0,1,0,2)==0x80000004);
+    // PSMT8 byte addressing and CSM1 256-entry palette (swap index bits 3 and 4).
+    EeGs t8;p.clear();pair((1ULL<<60)|0x8004,14);pair((64ULL<<32)|(2ULL<<48)|(19ULL<<56),0x50);pair(0,0x51);pair(16|(1ULL<<32),0x52);pair(0,0x53);pair((2ULL<<58)|0x8001,0);for(U j=0;j<16;++j)p.push_back(B(j+8));t8.gif_packet(p.data(),p.size()/16);
+    check(t8.texture_pixel(64,2,19,0,0)==8&&t8.texture_pixel(64,2,19,15,0)==23);
+    check(t8.texture_pixel(64,1,0,0,0)==0x00100008&&t8.texture_pixel(64,1,0,1,0)==0x00110009);
+    p.clear();pair((1ULL<<60)|0x8004,14);pair((96ULL<<32)|(1ULL<<48),0x50);pair(0,0x51);pair(16|(16ULL<<32),0x52);pair(0,0x53);pair((2ULL<<58)|0x8040,0);
+    for(U j=0;j<256;j+=4)pair(Q(0x80000000u+j)|(Q(0x80000001u+j)<<32),Q(0x80000002u+j)|(Q(0x80000003u+j)<<32));t8.gif_packet(p.data(),p.size()/16);
+    p.clear();pair((1ULL<<60)|0x800e,14);pair(1ULL<<16,0x4c);pair(1|(1ULL<<32),0x4e);pair(1,0x1a);pair((7ULL<<16)|(7ULL<<48),0x40);pair(0x30000,0x47);
+    pair(64|(2ULL<<14)|(19ULL<<20)|(4ULL<<26)|(1ULL<<34)|(1ULL<<35)|(96ULL<<37)|(1ULL<<61),6);pair(0x113,0);pair(0x80808080,1);
+    pair(0,3);pair(0,5);pair(64,3);pair(64,5);pair(0,3);pair(64ULL<<16,5);t8.gif_packet(p.data(),p.size()/16);
+    check(t8.framebuffer_pixel(0,1,0,0)==0x80000010&&t8.framebuffer_pixel(0,1,2,0)==0x80000012);
     std::cout<<"GS sprite, DMA and triangle checks passed\n";
 }
