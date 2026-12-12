@@ -83,7 +83,7 @@ int main(){
     for(unsigned i=0;i<4;++i)check(kernel_step(explicit_k,c,m).stop==Stop::none);
     check(c.pc==prev+4&&c.gpr[2].lo==7);
     check(call(0x64,0)==KernelResult::handled&&call(0x64,2)==KernelResult::handled);
-    EeKernel bss_kernel(0x9000,{{0x7000,0x9000}});EeCpu q;q.pc=0x1500;
+    EeKernel bss_kernel(0x9000,{{0x7000,0x9000}},{{0x6900,0x9000}});EeCpu q;q.pc=0x1500;
     word(m,0x1500,12);q.gpr[3].lo=0x3c;q.gpr[4].lo=0x4000;q.gpr[5].lo=0x18000;
     q.gpr[6].lo=0x1000;q.gpr[8].lo=0x1100;
     check(handle_syscall(bss_kernel,q,m)==KernelResult::handled);
@@ -92,21 +92,42 @@ int main(){
     check(handle_syscall(bss_kernel,q,m)==KernelResult::handled&&bss_kernel.threads[q.gpr[2].lo].priority==0);
     word(m,0x2208,0x6800);word(m,q.pc,12);q.gpr[3].lo=0x20;q.gpr[4].lo=0x2200;
     check(handle_syscall(bss_kernel,q,m)==KernelResult::invalid);
+    // Nonzero EE attr/option do not alter scheduling; initialized static stack.
+    word(m,0x2208,0x6900);word(m,0x221c,0x20);word(m,0x2220,0x1234);
+    word(m,q.pc,12);q.gpr[3].lo=0x20;q.gpr[4].lo=0x2200;
+    check(handle_syscall(bss_kernel,q,m)==KernelResult::handled);
+    const auto static_thread=std::uint32_t(q.gpr[2].lo);
+    check(bss_kernel.threads[static_thread].stack==0x6900&&bss_kernel.threads[static_thread].size==0x400);
+    word(m,q.pc,12);q.gpr[3].lo=0x20;q.gpr[4].lo=0x2200;
+    check(handle_syscall(bss_kernel,q,m)==KernelResult::invalid); // live stack overlap
+    word(m,0x2208,0x6800);
+    check(handle_syscall(bss_kernel,q,m)==KernelResult::invalid); // crosses writable segment boundary
     check(call(0x4b,0x3000)==KernelResult::handled&&m.read32(0x3000)==((540u<<21)|(2u<<13)));
     word(m,0x3000,0x12345678);check(call(0x4a,0x3000)==KernelResult::handled);
     check(call(0x4b,0x3004)==KernelResult::handled&&m.read32(0x3004)==0x12345678);
     c.gpr[6].lo=0;check(call(0x6f,0x3010,4)==KernelResult::handled&&m.read32(0x3010)==0x00020000);
     c.gpr[6].lo=3;check(call(0x6f,0x3010,2)==KernelResult::invalid);
     check(call(0x78)==KernelResult::handled&&m.read32(0x1000c000)==0x184);
-    c.gpr[6].lo=0;check(call(0x12,5,0x1800)==KernelResult::handled&&explicit_k.dma_handlers[5].pc==0x1800);
+    c.gpr[6].lo=0;check(call(0x12,5,0x1800)==KernelResult::handled&&explicit_k.dma_handlers[5].front().pc==0x1800);
     check(call(0x16,5)==KernelResult::handled&&m.read32(0x1000e010)==0x200000);
     check(call(0x17,5)==KernelResult::handled&&m.read32(0x1000e010)==0);
-    check(call(0x13,5,6)==KernelResult::handled&&explicit_k.dma_handlers[5].pc==0);
+    check(call(0x13,5,6)==KernelResult::handled&&explicit_k.dma_handlers[5].empty());
     check(call(0x79,0x80000001,0x6000)==KernelResult::handled);
     check(call(0x7a,0x80000001)==KernelResult::handled&&c.gpr[2].lo==0x6000);
     check(call(0x7a,4)==KernelResult::handled&&c.gpr[2].lo==0);
     word(m,0x3000,0x3010);const std::uint8_t msg[]={'a','b','c',0};m.write(0x3010,msg,4);
     check(call(0x7c,0x10,0x3000)==KernelResult::handled&&explicit_k.debug_log=="abc"&&c.gpr[2].lo==1);
     check(call(0x7c,0x11,0x3000)==KernelResult::unsupported);
+    // SetVSyncFlag validates both pointers and writes at vertical blank.
+    EeKernel vk(0x6000);EeCpu vc;vc.pc=0x5000;word(m,vc.pc,12);vc.gpr[3].lo=0x73;vc.gpr[4].lo=0x3001;vc.gpr[5].lo=0x3018;
+    check(handle_syscall(vk,vc,m)==KernelResult::invalid);vc.gpr[4].lo=0x3000;check(handle_syscall(vk,vc,m)==KernelResult::handled);
+    word(m,0x3000,0);word(m,vc.pc,0x08001401);word(m,vc.pc+4,0);m.gs().set_crt(0,2,0);
+    for(unsigned i=0;i<4428000;++i)check(kernel_step(vk,vc,m).stop==Stop::none);
+    check(m.read32(0x3000)==1&&m.read32(0x3018)==std::uint32_t(m.gs().read(0x12001000)));
+    // VSync notification is retired after delivery; reused stack memory is not overwritten.
+    check(vk.vsync_flag==0&&vk.vsync_csr==0);
+    word(m,0x3000,0x12345678);word(m,0x3018,0x87654321);
+    for(unsigned i=0;i<4920000;++i)check(kernel_step(vk,vc,m).stop==Stop::none);
+    check(m.read32(0x3000)==0x12345678&&m.read32(0x3018)==0x87654321);
     std::cout<<"Kernel diagnostic tests passed\n";
 }

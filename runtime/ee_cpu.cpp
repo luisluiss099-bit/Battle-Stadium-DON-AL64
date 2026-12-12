@@ -8,26 +8,25 @@ using U32=std::uint32_t; using U64=std::uint64_t;
 U64 sx32(U32 x){return U64(x) | ((x&0x80000000u)?0xffffffff00000000ULL:0);}
 U64 sx16(U32 x){return U64(x&0xffffu) | ((x&0x8000u)?0xffffffffffff0000ULL:0);}
 bool lt(U64 a,U64 b){return (a^(1ULL<<63))<(b^(1ULL<<63));}
-// Diagnostic subset only: ordinary IEEE finite values, excluding subnormal
-// inputs/results. Finite inexact arithmetic is approximated toward zero. EE flags and non-IEEE extrema are
-// not modelled. Unsupported inputs stop before changing architectural state.
-bool normal_or_zero(U32 x) {
-    const U32 exponent=x&0x7f800000u;
-    return exponent!=0x7f800000u && (exponent!=0 || !(x&0x007fffffu));
-}
 float as_float(U32 x){float f;std::memcpy(&f,&x,4);return f;}
 U32 bits(float f){U32 x;std::memcpy(&x,&f,4);return x;}
-bool arithmetic(U32 a,U32 b,U32 op,U32& result){
-    static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559);
-    if(!normal_or_zero(a)||!normal_or_zero(b))return false;
-    double x=as_float(a),y=as_float(b),z=0;
+// Approximate the EE extended finite format using double intermediates.
+// The EE's hardware-specific least significant bit rounding is not reproduced.
+double ee_value(U32 v){unsigned e=(v>>23)&255;double mag=e?std::ldexp(double(0x800000u|(v&0x7fffffu)),int(e)-150):0.0;return v&0x80000000u?-mag:mag;}
+U32 ee_pack(double z,U32* flags=nullptr){
+    const U32 sign=std::signbit(z)?0x80000000u:0;const double mag=std::fabs(z);
+    if(!mag)return sign;
+    int e=0;const double f=std::frexp(mag,&e);const int biased=e+126;
+    if(biased<=0){if(flags)*flags|=0x4008;return sign;}
+    if(biased>255){if(flags)*flags|=0x8010;return sign|0x7fffffffu;}
+    return sign|(U32(biased)<<23)|(U32(std::ldexp(f,24))&0x7fffffu);
+}
+bool arithmetic(U32 a,U32 b,U32 op,U32& result,U32* flags=nullptr){
+    const double x=ee_value(a),y=ee_value(b);double z=0;
+    if(flags)*flags&=~0x3c000u;
     switch(op){case 0:z=x+y;break;case 1:z=x-y;break;case 2:z=x*y;break;
-        case 3:if(y==0)return false;z=x/y;break;default:return false;}
-    if(!std::isfinite(z)||std::fabs(z)>std::numeric_limits<float>::max())return false;
-    float f=static_cast<float>(z);
-    if(std::fabs(double(f))>std::fabs(z))f=std::nextafter(f,0.0f);
-    if(!normal_or_zero(bits(f)))return false;
-    result=bits(f);return true;
+    case 3:if(y==0){if(flags)*flags|=x==0?0x20040:0x10020;result=((a^b)&0x80000000u)|0x7fffffffu;return true;}z=x/y;break;default:return false;}
+    result=ee_pack(z,flags);return true;
 }
 U64 satpair(U64 a,U64 b){
     U64 result=0;
@@ -101,7 +100,8 @@ StepResult step(EeCpu& c,EeMemory& m){
             case 0x38:case 0x3c:if(rs)return stop(Stop::unsupported);put(rd,b<<(sa+(fn==0x3c?32:0)));break;
             case 0x3a:case 0x3e:if(rs)return stop(Stop::unsupported);put(rd,b>>(sa+(fn==0x3e?32:0)));break;
             case 0x3b:case 0x3f:{
-                if(rs)return stop(Stop::unsupported);
+                // R5900 immediate arithmetic shifts ignore the unused rs field.
+                // The original MPEG packer executes an inline constant encoded as DSRA32 to r0.
                 unsigned sh=sa+(fn==0x3f?32:0);
                 put(rd,(b>>sh)|((b>>63)&&sh?(~0ULL<<(64-sh)):0));break;
             }
@@ -145,13 +145,23 @@ StepResult step(EeCpu& c,EeMemory& m){
                     bool yes=fn==0x32?a==b:fn==0x34?key(a)<key(b):fn==0x36?key(a)<=key(b):false;
                     c.fcr31=(c.fcr31&~(1u<<23))|(yes?(1u<<23):0);
                 }else if(fn==0x24&&!rt){
-                    if(!normal_or_zero(x))return stop(Stop::unsupported);
-                    const double v=std::trunc(double(as_float(x)));
-                    if(v<-2147483648.0||v>=2147483648.0)return stop(Stop::unsupported);
-                    c.fpr[sa]=U32(static_cast<std::int64_t>(v));
+                    const double v=std::trunc(ee_value(x));
+                    c.fpr[sa]=v<-2147483648.0?0x80000000u:v>=2147483648.0?0x7fffffffu:U32(static_cast<std::int64_t>(v));
+                }else if(fn==4&&!rd){
+                    const double v=ee_value(y);c.fcr31&=~0x3c000u;
+                    if(v<0)c.fcr31|=0x20040;
+                    c.fpr[sa]=ee_pack(std::sqrt(std::fabs(v)),&c.fcr31);
+                }else if(fn==0x28||fn==0x29){
+                    U32 a=(x&0x7f800000u)?x:x&0x80000000u,b=(y&0x7f800000u)?y:y&0x80000000u;
+                    const double vx=ee_value(a),vy=ee_value(b);
+                    c.fpr[sa]=vx==vy?(fn==0x28?a&b:a|b):(fn==0x28?(vx>vy?a:b):(vx<vy?a:b));
                 }else if(fn<=3){
-                    if(!arithmetic(x,y,fn,result))return stop(Stop::unsupported);
+                    if(!arithmetic(x,y,fn,result,&c.fcr31))return stop(Stop::unsupported);
                     c.fpr[sa]=result;
+                }else if(fn>=0x1c&&fn<=0x1f){
+                    U32 product=0;
+                    if((fn>=0x1e&&sa)||!arithmetic(x,y,2,product)||!arithmetic(c.fpu_acc,product,fn&1,result))return stop(Stop::unsupported);
+                    if(fn>=0x1e)c.fpu_acc=result;else c.fpr[sa]=result;
                 }else if(fn>=0x18&&fn<=0x1a){
                     if(sa||!arithmetic(x,y,fn-0x18,result))return stop(Stop::unsupported);
                     c.fpu_acc=result;
@@ -173,8 +183,30 @@ StepResult step(EeCpu& c,EeMemory& m){
             }
             break;
         case 18:
+            if(rs>=16){
+                // Bounded VU0 macro-mode broadcast multiply/add, no microprogram or MAC flags.
+                const auto read_vf=[&](unsigned i){return i?c.vf[i]:EeCpu::VuVec{0,0,0,0x3f800000};};
+                const auto x=read_vf(rd),y=read_vf(rt);
+                unsigned operation=0,bc=fn&3;bool accumulator=false;
+                if(fn>=60){const auto f=sa*4+(fn&3);accumulator=true;
+                    if(f>=24&&f<28){operation=0;bc=f&3;}
+                    else if(f>=8&&f<12){operation=1;bc=f&3;}
+                    else return stop(Stop::unsupported);
+                }else if(fn>=8&&fn<12)operation=1;
+                else if(fn>=24&&fn<28)operation=0;
+                else return stop(Stop::unsupported);
+                auto result=accumulator?c.vu_acc:read_vf(sa);
+                for(unsigned i=0;i<4;++i)if(rs&(8u>>i)){
+                    U32 mul=0,val=0;if(!arithmetic(x[i],y[bc],2,mul))return stop(Stop::unsupported);
+                    if(operation){if(!arithmetic(c.vu_acc[i],mul,0,val))return stop(Stop::unsupported);}else val=mul;
+                    result[i]=val;
+                }
+                if(accumulator)c.vu_acc=result;else if(sa)c.vf[sa]=result;break;
+            }
             if(w&0x7fe)return stop(Stop::unsupported);
-            if(rs==6&&rd==28)m.graphics().vu_reset(U32(b));
+            if(rs==5){if(rd)c.vf[rd]={U32(b),U32(b>>32),U32(c.gpr[rt].hi),U32(c.gpr[rt].hi>>32)};}
+            else if(rs==1){const auto v=rd?c.vf[rd]:EeCpu::VuVec{0,0,0,0x3f800000};if(rt)c.gpr[rt]={U64(v[0])|(U64(v[1])<<32),U64(v[2])|(U64(v[3])<<32)};}
+            else if(rs==6&&rd==28)m.graphics().vu_reset(U32(b));
             else if(rs==2&&rd==28)put(rt,sx32(m.graphics().vu_control()));
             else if(rs==2&&rd==29)put(rt,0); // idle, no VU microprogram accepted
             else return stop(Stop::unsupported);
@@ -185,6 +217,11 @@ StepResult step(EeCpu& c,EeMemory& m){
         case 5:cond(a!=b);break;
         case 6:if(rt)return stop(Stop::unsupported);cond(a==0||lt(a,0));break;
         case 7:if(rt)return stop(Stop::unsupported);cond(a!=0&&!lt(a,0));break;
+        case 8:{ // ADDI: trapping signed word addition. Overflow exception delivery is not modeled.
+            const U32 x=U32(a),y=U32(sx16(imm)),z=x+y;
+            if((~(x^y)&(x^z))&0x80000000u)return stop(Stop::unsupported);
+            put(rt,sx32(z));break;
+        }
         case 9:put(rt,sx32(U32(a)+U32(sx16(imm))));break;
         case 10:put(rt,lt(a,sx16(imm)));break;
         case 11:put(rt,a<sx16(imm));break;
@@ -222,10 +259,21 @@ StepResult step(EeCpu& c,EeMemory& m){
             m.write(base+begin,bytes,end-begin);break;
         }
         case 28:
-            if((fn==0x18||fn==0x19)&&!sa){
+            if((fn==0||fn==1||fn==0x20||fn==0x21)&&!sa){
+                const auto sw=[](U32 v){return std::int64_t(v)-(v&0x80000000u?0x100000000LL:0);};
+                auto& lo=(fn&0x20)?c.lo1:c.lo;auto& hi=(fn&0x20)?c.hi1:c.hi;
+                const U64 product=(fn&1)?U64(U32(a))*U32(b):U64(sw(U32(a))*sw(U32(b)));
+                const U64 result=((U64(U32(hi))<<32)|U32(lo))+product;
+                lo=sx32(U32(result));hi=sx32(U32(result>>32));put(rd,lo);
+            }else if((fn==0x18||fn==0x19)&&!sa){
                 const auto sw=[](U32 v){return std::int64_t(v)-(v&0x80000000u?0x100000000LL:0);};
                 U64 product=fn==0x18?U64(sw(U32(a))*sw(U32(b))):U64(U32(a))*U32(b);
                 c.lo1=sx32(U32(product));c.hi1=sx32(U32(product>>32));put(rd,c.lo1);
+            }else if((fn==0x1a||fn==0x1b)&&!sa&&!rd){
+                const U32 x=U32(a),y=U32(b);U32 q=0,r=0;
+                if(fn==0x1b){q=y?x/y:0xffffffffu;r=y?x%y:x;}
+                else{const auto sw=[](U32 v){return std::int64_t(v)-(v&0x80000000u?0x100000000LL:0);};q=y?U32(sw(x)/sw(y)):(x&0x80000000u?1u:0xffffffffu);r=y?U32(sw(x)%sw(y)):x;}
+                c.lo1=sx32(q);c.hi1=sx32(r);
             }else if((fn==0x10||fn==0x12)&&!rs&&!rt&&!sa)put(rd,fn==0x10?c.hi1:c.lo1);
             else if(fn==0x28&&sa==0x10){
                 const auto h=satpair(c.gpr[rs].hi,c.gpr[rt].hi);
@@ -235,6 +283,31 @@ StepResult step(EeCpu& c,EeMemory& m){
                 const U64 mask=(1ULL<<width)-1,sign=1ULL<<(width-1);
                 auto packed=[&](U64 x,U64 y){U64 z=0;for(unsigned i=0;i<64;i+=width){U64 a=(x>>i)&mask,b=(y>>i)&mask;U64 v=kind==0?a+b:kind==1?a-b:((a^sign)>(b^sign)?mask:0);z|=(v&mask)<<i;}return z;};
                 auto lo=packed(a,b),hi=packed(c.gpr[rs].hi,c.gpr[rt].hi);if(rd)c.gpr[rd]={lo,hi};
+            }else if((fn==0x28&&(sa==3||sa==7))||(fn==8&&(sa==3||sa==7))){
+                const unsigned width=sa==3?32:16;const U64 mask=(1ULL<<width)-1,sign=1ULL<<(width-1);
+                auto select=[&](U64 x,U64 y){U64 z=0;for(unsigned i=0;i<64;i+=width){U64 u=(x>>i)&mask,v=(y>>i)&mask;bool less=(u^sign)<(v^sign);z|=(fn==0x28?(less?u:v):(less?v:u))<<i;}return z;};
+                const auto lo=select(a,b),hi=select(c.gpr[rs].hi,c.gpr[rt].hi);if(rd)c.gpr[rd]={lo,hi};
+            }else if(!rs&&(fn==0x34||fn==0x36||fn==0x37||fn==0x3c||fn==0x3e||fn==0x3f)){
+                const unsigned width=fn<0x3c?16:32,sh=sa&(width-1);const U64 mask=(1ULL<<width)-1;
+                auto shift=[&](U64 x){U64 z=0;for(unsigned i=0;i<64;i+=width){U64 v=(x>>i)&mask;if((fn&3)==0)v<<=sh;else{const bool neg=(v>>(width-1))!=0;v>>=sh;if((fn&3)==3&&neg)v|=mask^(mask>>sh);}z|=(v&mask)<<i;}return z;};
+                if(rd)c.gpr[rd]={shift(b),shift(c.gpr[rt].hi)};
+            }else if((fn==8||fn==0x28)&&(sa==18||sa==22||sa==26)){
+                const unsigned width=sa==18?32:sa==22?16:8;const U64 mask=(1ULL<<width)-1;
+                U64 x=fn==8?a:c.gpr[rs].hi,y=fn==8?b:c.gpr[rt].hi;
+                auto interleave=[&](unsigned start){U64 z=0;for(unsigned i=0;i<64/(2*width);++i){unsigned k=start+i*width;z|=((y>>k)&mask)<<(2*i*width);z|=((x>>k)&mask)<<((2*i+1)*width);}return z;};
+                if(rd)c.gpr[rd]={interleave(0),interleave(32)};
+            }else if(fn==0x28&&sa==27){
+                // QFSRV extracts 128 bits from the 256-bit rs:rt concatenation.
+                const U64 words[]={b,c.gpr[rt].hi,a,c.gpr[rs].hi};unsigned n=c.sa_bits&127,k=n/64,r=n%64;
+                auto funnel=[&](unsigned i){return r?(words[i]>>r)|(words[i+1]<<(64-r)):words[i];};
+                if(rd)c.gpr[rd]={funnel(k),funnel(k+1)};
+            }else if(fn==9&&sa==30&&!rs){ // PEXEW: exchange words 0 and 2.
+                const U64 h=c.gpr[rt].hi,mask=0xffffffff00000000ULL;
+                if(rd)c.gpr[rd]={(b&mask)|U32(h),(h&mask)|U32(b)};
+            }else if(fn==8&&(sa==19||sa==23||sa==27)){
+                const unsigned width=sa==19?32:sa==23?16:8;const U64 mask=(1ULL<<width)-1;
+                auto pack=[&](U64 lo,U64 hi){U64 z=0;for(unsigned i=0;i<64/(2*width);++i){z|=((lo>>(2*width*i))&mask)<<(width*i);z|=((hi>>(2*width*i))&mask)<<(32+width*i);}return z;};
+                const auto lo=pack(b,c.gpr[rt].hi),hi=pack(a,c.gpr[rs].hi);if(rd)c.gpr[rd]={lo,hi};
             }else if(fn==9&&(sa==0x12||sa==0x13)){
                 const auto h=sa==0x12?c.gpr[rs].hi&c.gpr[rt].hi:c.gpr[rs].hi^c.gpr[rt].hi;
                 const auto l=sa==0x12?a&b:a^b;if(rd)c.gpr[rd]={l,h};
@@ -258,6 +331,12 @@ StepResult step(EeCpu& c,EeMemory& m){
             const U64 lo=U64(m.read32(addr))|(U64(m.read32(addr+4))<<32);
             const U64 hi=U64(m.read32(addr+8))|(U64(m.read32(addr+12))<<32);
             if(rt)c.gpr[rt]={lo,hi};break;
+        }
+        case 54:case 62:{
+            const U32 addr=U32(a+sx16(imm));if(addr&15)return stop(Stop::unsupported);
+            if(op==54){EeCpu::VuVec v{};for(unsigned j=0;j<4;++j)v[j]=m.read32(addr+4*j);if(rt)c.vf[rt]=v;}
+            else{const auto v=rt?c.vf[rt]:EeCpu::VuVec{0,0,0,0x3f800000};std::uint8_t data[16];for(unsigned j=0;j<16;++j)data[j]=std::uint8_t(v[j/4]>>((j%4)*8));m.write(addr,data,16);}
+            break;
         }
         case 31:{
             const U32 addr=U32(a+sx16(imm));
@@ -313,7 +392,7 @@ StepResult step(EeCpu& c,EeMemory& m){
         }
         default:return stop(Stop::unsupported);
         }
-    }catch(const std::exception&){return stop(Stop::memory_fault);}
+    }catch(const std::exception& e){m.record_fault(e.what());return stop(Stop::memory_fault);}
     c.gpr[0]={};
     if(c.delay){c.pc=c.target;c.delay=false;}
     else if(annul)c.pc=p+8;

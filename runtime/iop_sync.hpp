@@ -9,8 +9,8 @@ namespace al64 {
 class IopSync {
 public:
     using U=std::uint32_t;
-    enum class State {free,dormant,ready,running,event,sema,rpc,vblank,finished};
-    struct Thread {IopCpu cpu{};State state=State::free;U entry=0,sp=0,gp=0,priority=0,id=0,bits=0,mode=0,out=0,attr=0,option=0,stack_base=0,stack_size=0,initial_priority=0;std::uint64_t ticket=0;};
+    enum class State {free,dormant,ready,running,event,sema,rpc,vblank,sleep,delay,finished};
+    struct Thread {IopCpu cpu{};State state=State::free;U entry=0,sp=0,gp=0,priority=0,id=0,bits=0,mode=0,out=0,attr=0,option=0,stack_base=0,stack_size=0,initial_priority=0,wakeup=0;std::uint64_t ticket=0,deadline=0;};
     struct Event {bool used=false;U attr=0,bits=0;};
     struct Sema {bool used=false;U attr=0,count=0,max=0;};
     std::array<Thread,32> threads{};
@@ -20,7 +20,7 @@ public:
     static constexpr U return_pc=0xfffffff0u;
 private:
     U bottom_,top_;
-    std::uint64_t ticket_=1;
+    std::uint64_t ticket_=1,next_deadline_=0;
     void ready(Thread& t){t.state=State::ready;t.ticket=ticket_++;}
     static void require(bool b){if(!b)throw std::runtime_error("invalid IOP synchronization request");}
     static bool match(U value,U mask,U mode){return (mode&1)?(value&mask)!=0:(value&mask)==mask;}
@@ -49,10 +49,10 @@ public:
         require(id<threads.size()&&threads[id].state!=State::free);
         const auto& t=threads[id];
         const U status=t.state==State::running?1:t.state==State::ready?2:
-            (t.state==State::event||t.state==State::sema||t.state==State::rpc||t.state==State::vblank)?4:16;
-        const U wait=t.state==State::event?4:t.state==State::sema?3:(t.state==State::rpc||t.state==State::vblank)?1:0;
+            (t.state==State::event||t.state==State::sema||t.state==State::rpc||t.state==State::vblank||t.state==State::sleep||t.state==State::delay)?4:16;
+        const U wait=t.state==State::event?4:t.state==State::sema?3:t.state==State::delay?2:(t.state==State::rpc||t.state==State::vblank||t.state==State::sleep)?1:0;
         return {t.attr,t.option,status,t.entry,t.stack_base,t.stack_size,t.gp,t.initial_priority,t.priority,wait,
-            (wait==3||wait==4)?t.id:0,0,0,0,0,0,0};
+            (wait==3||wait==4)?t.id:0,t.wakeup,0,0,0,0,0};
     }
     void start_thread(U id,U arg){require(id>1&&id<threads.size()&&threads[id].state==State::dormant);auto& t=threads[id];t.cpu={};t.cpu.pc=t.entry;t.cpu.r[4]=arg;t.cpu.r[28]=t.gp;t.cpu.r[29]=t.sp;t.cpu.r[31]=return_pc;ready(t);}
     U create_event(U attr,U bits){require(attr==0||attr==2);U id=slot(events);events[id]={true,attr,bits};return id;}
@@ -77,6 +77,22 @@ public:
         for(U i=1;i<threads.size();++i){auto& t=threads[i];if(t.state!=State::sema||t.id!=id)continue;if(!best||(s.attr&&t.priority<threads[best].priority)||((!s.attr||t.priority==threads[best].priority)&&t.ticket<threads[best].ticket))best=i;}
         if(best)ready(threads[best]);else{require(s.count<s.max);++s.count;}
     }
+    void delay_thread(std::uint64_t now,U usec){
+        auto& t=threads[current];complete(t.cpu,0);
+        if(!usec)return;
+        t.deadline=now+(std::uint64_t(usec)*36864+999)/1000;
+        t.state=State::delay;t.ticket=ticket_++;
+        if(!next_deadline_||t.deadline<next_deadline_)next_deadline_=t.deadline;
+    }
+    bool has_delay()const{return next_deadline_!=0;}
+    bool tick_delays(std::uint64_t now){
+        if(!next_deadline_||now<next_deadline_)return false;
+        next_deadline_=0;bool woke=false;
+        for(auto& t:threads)if(t.state==State::delay){if(t.deadline<=now){t.deadline=0;ready(t);woke=true;}else if(!next_deadline_||t.deadline<next_deadline_)next_deadline_=t.deadline;}
+        return woke;
+    }
+    void sleep_thread(){auto& t=threads[current];complete(t.cpu,0);if(t.wakeup){--t.wakeup;return;}t.state=State::sleep;t.ticket=ticket_++;}
+    U wake_thread(U id){if(!id||id>=threads.size())return U(-1);auto& t=threads[id];if(t.state==State::free||t.state==State::dormant||t.state==State::finished)return U(-1);if(t.state==State::sleep)ready(t);else if(t.wakeup<0x7fffffff)++t.wakeup;else return U(-1);return 0;}
     void wait_vblank(U end){require(end<=1);auto& t=threads[current];complete(t.cpu,t.cpu.r[2]);t.id=end;t.state=State::vblank;t.ticket=ticket_++;}
     bool has_vblank(U end)const{for(auto& t:threads)if(t.state==State::vblank&&t.id==end)return true;return false;}
     void signal_vblank(U end){for(auto& t:threads)if(t.state==State::vblank&&t.id==end)ready(t);}
@@ -85,12 +101,12 @@ public:
         require(tid>1&&tid<threads.size()&&threads[tid].state==State::rpc);
         auto& t=threads[tid];t.cpu.pc=entry;t.cpu.delay=false;t.cpu.load_reg=0;t.cpu.r[4]=fno;t.cpu.r[5]=buffer;t.cpu.r[6]=length;t.cpu.r[31]=return_address;ready(t);
     }
-    void finish(){threads[current].state=State::finished;}
+    void finish(){auto& t=threads[current];t.state=current==1?State::finished:State::dormant;t.wakeup=0;t.deadline=0;}
     bool schedule(bool allow_preempt=true){
         U next=0;for(U i=1;i<threads.size();++i){auto& t=threads[i];if(t.state==State::ready&&(!next||t.priority<threads[next].priority||(t.priority==threads[next].priority&&t.ticket<threads[next].ticket)))next=i;}
         auto& cur=threads[current];if(cur.state==State::running){if(!allow_preempt||!next||threads[next].priority>=cur.priority)return true;ready(cur);}
         if(!next)return false;current=next;threads[next].state=State::running;return true;
     }
-    U waiting()const{U n=0;for(auto& t:threads)if(t.state==State::event||t.state==State::sema||t.state==State::rpc||t.state==State::vblank)++n;return n;}
+    U waiting()const{U n=0;for(auto& t:threads)if(t.state==State::event||t.state==State::sema||t.state==State::rpc||t.state==State::vblank||t.state==State::sleep||t.state==State::delay)++n;return n;}
 };
 }

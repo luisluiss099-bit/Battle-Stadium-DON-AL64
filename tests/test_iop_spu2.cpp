@@ -17,6 +17,16 @@ int main(){
     block(0x200,0x0700);w(0x1c2,0x200);w(0x1a0,1);
     for(unsigned i=0;i<56;++i)check(s.render_frame()[0]==expect[i%4]);
     w(0x1a4,1);check(s.render_frame()[0]==0);
-    bool rejected=false;try{w(0x1b0,1);}catch(const std::out_of_range&){rejected=true;}check(rejected);
+    // Two actual planar stereo blocks in physical MEMIN, with backpressure.
+    w(0x1b0,1);w(0x76c,0x2000);w(0x76e,0x2000);
+    std::vector<std::uint8_t> pcm(2048);
+    for(unsigned j=0;j<2;++j)for(unsigned i=0;i<256;++i){unsigned p=j*1024+i*2;pcm[p+1]=0x10;pcm[p+512+1]=0xe0;}
+    s.dma_write(0,pcm.data(),pcm.size());check(s.sound_word(0x2000)==0x1000&&s.sound_word(0x2200)==0xe000&&s.sound_word(0x2100)==0x1000);
+    bool rejected=false;try{s.dma_write(0,pcm.data(),1024);}catch(const std::out_of_range&){rejected=true;}check(rejected);
+    for(unsigned i=0;i<512;++i){auto frame=s.render_frame();check(frame[0]==1024&&frame[1]==-2048);}
+    check(s.render_frame()[0]==0);s.dma_write(0,pcm.data(),1024);check(s.render_frame()[0]==1024);
+    w(0x1b0,0);check(s.render_frame()[0]==0);
+    w(0x19a,0x20);w(0x1a8,0);w(0x1aa,0x300);s.dma_write(0,pcm.data(),4);check(s.sound_word(0x300)==0x1000&&r(0x1aa)==0x302);
+    rejected=false;try{w(0x1b0,4);}catch(const std::out_of_range&){rejected=true;}check(rejected);
     std::cout<<"SPU2 PIO, dry ADPCM PCM, loop and key-off checks passed\n";
 }
