@@ -27,7 +27,7 @@ class EeGs {
         if((prim&7)!=6||(prim&0xf0))throw std::out_of_range("unsupported GS primitive attributes");
         U ctx=(prim>>9)&1;Q frame=regs_[0x4c + ctx],zbuf=regs_[0x4e + ctx],off=regs_[0x18+ctx],sc=regs_[0x40+ctx],test=regs_[0x47+ctx];
         U bw=(frame>>16)&63,fmt=(frame>>24)&63,zfmt=(zbuf>>24)&15;
-        if(!bw||fmt>1||zfmt>1||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS sprite format/test");
+        if(!bw||fmt>1||(zfmt>1&&(!(zbuf&(1ULL<<32))||((test>>17)&3)!=1))||(test&0x4001)||!(test&0x10000))throw std::out_of_range("unsupported GS sprite format/test");
         int ox=off&65535,oy=(off>>32)&65535;
         auto ceil16=[](int n){return n>=0?(n+15)/16:n/16;};
         int x0=std::max(int(sc&2047),ceil16(int(a&65535)-ox)),x1=std::min(int((sc>>16)&2047)+1,ceil16(int(b&65535)-ox));
@@ -35,7 +35,7 @@ class EeGs {
         U color=U(regs_[1]),mask=U(frame>>32)|(fmt==1?0xff000000u:0),z=U(b>>32),zmask=zfmt==1?0xffffffu:0xffffffffu;
         for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
             U zi=pixel_address(zbuf&511,bw,x,y,true),fi=pixel_address(frame&511,bw,x,y,false);
-            U old=vram_[zi]&zmask,depth=z&zmask,zt=(test>>17)&3;
+            U zt=(test>>17)&3,old=zt>1?vram_[zi]&zmask:0,depth=z&zmask;
             if(!zt||(zt==2&&depth<old)||(zt==3&&depth<=old))continue;
             vram_[fi]=(vram_[fi]&mask)|(color&~mask);
             if(!(zbuf&(1ULL<<32)))vram_[zi]=(vram_[zi]&~zmask)|depth;
@@ -45,7 +45,7 @@ class EeGs {
         switch(reg){
         case 0:regs_[0]=value;have_vertex_=false;return;
         case 5:if(!have_vertex_){vertex_=value;have_vertex_=true;}else{sprite(vertex_,value);have_vertex_=false;}return;
-        case 1:case 0x18:case 0x19:case 0x1a:case 0x1b:case 0x40:case 0x41:case 0x45:case 0x46:case 0x47:case 0x48:case 0x4c:case 0x4d:case 0x4e:case 0x4f:regs_[reg]=value;return;
+        case 1:case 0x18:case 0x19:case 0x1a:case 0x1b:case 0x40:case 0x41:case 0x42:case 0x43:case 0x45:case 0x46:case 0x47:case 0x48:case 0x4c:case 0x4d:case 0x4e:case 0x4f:regs_[reg]=value;return;
         case 0x61:csr_|=2;return;
         case 0x7f:return;
         default:throw std::out_of_range("unsupported GS A+D register");

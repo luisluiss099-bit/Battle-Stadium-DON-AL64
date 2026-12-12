@@ -10,9 +10,11 @@ int main(){
     auto e=s.create_event(2,0),sem=s.create_sema(0,0,1),t=s.create_thread(0x02000000,0x20100,0x100,32,0x30000);
     std::vector<B> ram(0x200000);
     auto write=[&](U a,U v,unsigned n){put(ram,a,v,n);};
+    auto stat=s.thread_status(t);check(stat[0]==0x02000000&&stat[2]==16&&stat[3]==0x20100&&stat[5]==0x100&&stat[6]==0x30000&&stat[7]==32);
     s.cpu().r[16]=123;s.cpu().r[31]=0x20008;s.start_thread(t,77);check(s.schedule()&&s.current==t&&s.cpu().r[4]==77);
     s.cpu().r[31]=0x20108;s.cpu().r[17]=456;s.event_wait(e,3,16,0x1000,write);
     check(s.schedule()&&s.current==1&&s.cpu().r[16]==123&&s.waiting()==1);
+    stat=s.thread_status(t);check(stat[2]==4&&stat[9]==4&&stat[10]==e);
     s.event_set(e,1,write);check(s.schedule()&&s.current==1);
     s.event_set(e,2,write);check(s.schedule()&&s.current==t&&s.cpu().pc==0x20108&&s.cpu().r[17]==456&&ram[0x1000]==3&&s.events[e].bits==0);
     s.cpu().r[31]=0x20110;s.sema_wait(sem);check(s.schedule()&&s.current==1);
@@ -90,5 +92,18 @@ int main(){
     put(vbi.bytes,0x90,0xac8a0000);put(vbi.bytes,0x94,0x03e00008);put(vbi.bytes,0x98,0x24020001);
     x=vb.load(vbi,ram);check(x.stop==IopStartResult::Stop::returned&&vb.has_vblank(0)&&!vb.has_vblank(1)&&ram[vbi.base+0xc0]==0);
     check(vb.on_vblank(0,ram,err)&&ram[vbi.base+0xc0]==21);
+    // Guest thread status and data DMA; completion is staged until the EE
+    // receive chain is armed, and ordinary data copies do not raise a command IRQ.
+    IopMachine dm;dm.set_sif_initialized(true);IopImage di;di.base=di.entry=0x46000;di.name="dma";di.bytes.resize(512);
+    put(di.bytes,0,0x03e08021);put(di.bytes,4,0x24040000);put(di.bytes,8,0x3c050004);put(di.bytes,12,0x34a56100);
+    put(di.bytes,16,jal(di.base+0x70));put(di.bytes,20,0);put(di.bytes,24,0x3c040004);put(di.bytes,28,0x34846180);put(di.bytes,32,0x24050001);
+    put(di.bytes,36,jal(di.base+0x78));put(di.bytes,40,0);put(di.bytes,44,0x02000008);put(di.bytes,48,0);
+    di.imports.emplace(di.base+0x70,IopImport{"thbase",0x101,22});di.imports.emplace(di.base+0x78,IopImport{"sifman",0x101,7});
+    put(di.bytes,0x180,di.base+0x190);put(di.bytes,0x184,0x80002000);put(di.bytes,0x188,16);put(di.bytes,0x18c,0);
+    for(unsigned i=0;i<16;++i)di.bytes[0x190+i]=B(3*i+1);
+    x=dm.load(di,ram);check(x.stop==IopStartResult::Stop::returned&&x.result==1);
+    check(ram[di.base+0x108]==1&&ram[di.base+0x10c]==0&&ram[di.base+0x10e]==4&&ram[di.base+0x11c]==64);
+    EeMemory ee;check(!dm.flush_dma(ee)&&ee.read8(0x2000)==0);ee.dmac().arm_sif0();check(dm.flush_dma(ee)&&ee.dmac().sif0_armed());
+    for(unsigned i=0;i<16;++i)check(ee.read8(0x2000+i)==3*i+1);
     std::cout<<"IOP event/semaphore scheduler, resident linking and guest RPC callback checks passed\n";
 }

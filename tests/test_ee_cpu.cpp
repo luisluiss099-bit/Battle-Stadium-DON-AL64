@@ -130,5 +130,15 @@ int main(){
     c.pc=0x2120;c.delay=false;c.gpr[1]={0x00000000ffffffffULL,0x80000000ffffffffULL};c.gpr[2]={0x0000000100000001ULL,0x0000000100000001ULL};
     word(m,0x2120,(28u<<26)|(1u<<21)|(2u<<16)|(3u<<11)|(1u<<6)|8u);
     check(step(c,m).stop==Stop::none&&c.gpr[3].lo==0xfffffffffffffffeULL&&c.gpr[3].hi==0x7ffffffffffffffeULL);
+    c.pc=0x2140;c.delay=false;c.fpr[1]=0xfffffffd;word(m,0x2140,(17u<<26)|(20u<<21)|(1u<<11)|(2u<<6)|0x20);
+    word(m,0x2144,cop(0,2,3,0x24));word(m,0x2148,cop(2,2,0,0x32));word(m,0x214c,i(17,8,1,2));word(m,0x2150,0);
+    check(step(c,m).stop==Stop::none&&c.fpr[2]==0xc0400000u);
+    check(step(c,m).stop==Stop::none&&c.fpr[3]==0xfffffffd);
+    check(step(c,m).stop==Stop::none&&(c.fcr31&(1u<<23)));
+    check(step(c,m).stop==Stop::none&&c.delay);check(step(c,m).stop==Stop::none&&c.pc==0x2158);
+    c.fpr[1]=0x3f800000;c.fpr[2]=0x40400000;word(m,0x2158,cop(2,1,3,3));
+    check(step(c,m).stop==Stop::none&&c.fpr[3]==0x3eaaaaaa);
+    c.cop0_taglo=0x1234;word(m,0x215c,i(47,0,0x10,0));word(m,0x2160,(16u<<26)|(2u<<16)|(28u<<11));
+    check(step(c,m).stop==Stop::none&&c.cop0_taglo==0);check(step(c,m).stop==Stop::none&&c.gpr[2].lo==0);
     std::cout<<"EE CPU checks passed\n";
 }

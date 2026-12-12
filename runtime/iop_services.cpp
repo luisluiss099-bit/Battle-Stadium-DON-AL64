@@ -190,12 +190,14 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
                     last_error_="IRX "+image.name+" steps="+std::to_string(startup.steps)+" stop="+std::to_string(static_cast<int>(startup.stop))+" result="+std::to_string(startup.result)+" "+startup.detail;return {};
                 }
                 // Resident and removable-resident entry returns both retain the module; unloading is not implemented.
+                if(!machine.flush_dma(ee)){last_error_="SIF0 receive chain not armed";return {};}
                 machine_=std::move(machine);ram_=std::move(ram);allocations_=std::move(alloc);
                 const U id=next_module_id_++;resident_modules_.emplace(base,id);put(result,0,id);put(result,4,startup.result);
             }catch(const std::exception& e){last_error_=e.what();return {};}
         }else if(dynamic){
             auto machine=*machine_;auto ram=ram_;
             auto bytes=machine.invoke(server,fno,data,send,n,ram,last_error_);if(!bytes){last_error_+=" server="+std::to_string(server)+" fno="+std::to_string(fno)+" send="+std::to_string(send)+" recv="+std::to_string(n);return {};}
+            if(!machine.flush_dma(ee)){last_error_="SIF0 receive chain not armed";return {};}
             result=std::move(*bytes);machine_=std::move(machine);ram_=std::move(ram);
         }else return {};
         if(n)ee.write(recv,result.data(),n);
@@ -209,10 +211,11 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
     ee_receive_=new_receive;rpc_ready_=new_rpc;reply_=std::move(response);
     return ++last_dma_;
 }
-bool IopServices::on_vblank(unsigned end){
+bool IopServices::on_vblank(EeMemory& ee,unsigned end){
     if(!machine_||!machine_->has_vblank(end))return true;
     auto machine=*machine_;auto ram=ram_;
     if(!machine.on_vblank(end,ram,last_error_))return false;
+    if(!machine.flush_dma(ee)){last_error_="SIF0 receive chain not armed";return false;}
     machine_=std::move(machine);ram_=std::move(ram);return true;
 }
 bool IopServices::deliver(EeMemory& ee){

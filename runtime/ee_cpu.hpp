@@ -11,6 +11,7 @@ struct EeCpu {
     std::array<std::uint32_t,32> fpr{};
     std::uint32_t fpu_acc=0, fcr31=0;
     std::uint32_t cop0_status=0x00010c01u,cop0_epc=0,cop0_error_epc=0;
+    std::uint32_t cop0_taglo=0,cop0_taghi=0;
     std::uint32_t pc=0;
     bool delay=false;
     std::uint32_t target=0;

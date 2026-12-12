@@ -44,7 +44,24 @@ struct IopCpu {
         case 12:put(rt,a&imm);break;case 13:put(rt,a|imm);break;case 14:put(rt,a^imm);break;case 15:if(rs)return Stop::opcode;put(rt,imm<<16);break;
         case 32:case 36:{U v=read(a+sx,1);load(rt,op==32&&(v&128)?v|0xffffff00u:v);break;}
         case 33:case 37:{U v=read(a+sx,2);load(rt,op==33&&(v&32768)?v|0xffff0000u:v);break;}
+        case 34:case 38:{
+            U address=a+sx,off=address&3,word=read(address&~3u,4);
+            U merged=(load_reg&&load_reg==rt)?load_value:b;
+            const unsigned shift=op==34?(3-off)*8:off*8;
+            if(op==34)merged=(merged&~(0xffffffffu<<shift))|(word<<shift);
+            else merged=(merged&~(0xffffffffu>>shift))|(word>>shift);
+            load(rt,merged);break;
+        }
         case 35:load(rt,read(a+sx,4));break;
+        case 42:case 46:{
+            U address=a+sx,off=address&3,base=address&~3u;
+            U phys=base>=0x80000000u&&base<0xc0000000u?base&0x1fffffffu:base;
+            if(phys>=0x200000u)return Stop::bus;
+            U word=read(base,4);const unsigned shift=op==42?(3-off)*8:off*8;
+            if(op==42)word=(word&~(0xffffffffu>>shift))|(b>>shift);
+            else word=(word&~(0xffffffffu<<shift))|(b<<shift);
+            write(base,word,4);break;
+        }
         case 40:write(a+sx,b,1);break;case 41:write(a+sx,b,2);break;case 43:write(a+sx,b,4);break;
         default:return Stop::opcode;
         }}catch(const std::exception&){return Stop::bus;}

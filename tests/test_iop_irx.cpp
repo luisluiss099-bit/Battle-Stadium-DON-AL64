@@ -22,5 +22,10 @@ int main(){
     al64::IopCpu cpu;cpu.r[1]=3;
     auto read=[&](U a,unsigned n){U v=0;for(unsigned i=0;i<n;++i)v|=U(ram.at(a+i))<<(8*i);return v;};auto write=[&](U a,U v,unsigned n){put(ram,a,v,n);};
     for(unsigned i=0;i<3;++i)check(cpu.step(read,write)==al64::IopCpu::Stop::none);
-    check(cpu.r[2]==4&&cpu.r[3]==8);std::cout<<"IRX relocation and R3000A checks passed\n";
+    check(cpu.r[2]==4&&cpu.r[3]==8);
+    cpu={};cpu.r[1]=65;cpu.r[2]=0x12345678;
+    put(ram,0,0xa8220003);put(ram,4,0xb8220000);put(ram,8,0x88230003);put(ram,12,0x98230000);put(ram,16,0);
+    for(unsigned i=0;i<5;++i)check(cpu.step(read,write)==al64::IopCpu::Stop::none);
+    check(cpu.r[3]==0x12345678&&ram[65]==0x78&&ram[68]==0x12&&ram[69]==0);
+    std::cout<<"IRX relocation and R3000A checks passed\n";
 }

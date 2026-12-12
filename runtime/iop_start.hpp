@@ -2,6 +2,7 @@
 #include "iop_cpu.hpp"
 #include "iop_irx.hpp"
 #include "iop_sync.hpp"
+#include "ee_memory.hpp"
 #include "iop_sio2.hpp"
 #include <optional>
 #include <cstring>
@@ -47,6 +48,10 @@ class IopMachine {
     std::map<U,IopImport> imports;
     std::map<std::string,Library> libraries;
     std::vector<std::pair<U,U>> images;
+    struct DmaWrite {U dest;std::vector<B> bytes;};
+    std::vector<DmaWrite> outbound;
+    U last_dma=0;
+    std::size_t outbound_bytes=0;
     bool mapped(U addr,U n)const{for(auto& [base,end]:images)if(addr>=base&&std::uint64_t(addr)+n<=end)return true;return false;}
 public:
     explicit IopMachine(U bottom=0x1c0000):sync(bottom,0x1f0000,0,0),stack_bottom(bottom){}
@@ -59,7 +64,15 @@ public:
             c={};c.pc=h.pc;c.r[4]=h.arg;c.r[28]=h.gp;c.r[29]=0x1f8000;c.r[31]=irq_return;
             auto r=run(ram);if(r.stop!=IopStartResult::Stop::irq_done){error="IOP VBLANK handler: "+r.detail;return false;}
         }
-        auto r=run(ram);if(r.stop!=IopStartResult::Stop::quiescent&&r.stop!=IopStartResult::Stop::returned){error="IOP VBLANK worker stop="+std::to_string(int(r.stop))+" "+r.detail;return false;}return true;
+        auto r=run(ram);if(r.stop!=IopStartResult::Stop::quiescent&&r.stop!=IopStartResult::Stop::returned){error="IOP VBLANK worker stop="+std::to_string(int(r.stop))+" pc="+std::to_string(r.pc)+" "+r.detail;return false;}return true;
+    }
+    // Commit the staged ordinary SIF0 data writes only after a guest run succeeds.
+    // No command/IRQ attributes are supported here; the receive chain stays armed.
+    bool flush_dma(EeMemory& ee){
+        if(outbound.empty())return true;
+        if(!ee.dmac().sif0_armed())return false;
+        for(const auto& t:outbound)ee.write(t.dest,t.bytes.data(),t.bytes.size());
+        outbound.clear();outbound_bytes=0;return true;
     }
     void set_sif_initialized(bool enabled){sif_initialized=enabled;}
     U card_command_callback()const{return mc_command_handler;}
@@ -161,6 +174,17 @@ public:
                         check(mapped(a,20)&&!(a&3)&&(read(a,4)==0x41c00000u||std::any_of(libraries.begin(),libraries.end(),[&](const auto& item){return item.second.table==a;})));
                         write(a+10,(read(a+10,2)&~6u)|(b&6u),2);complete(0);continue;
                     }else if(imp.library=="sifman"&&imp.ordinal==29){complete(sif_initialized?1:0);continue;
+                    }else if(imp.library=="sifman"&&imp.ordinal==7){
+                        check(sif_initialized&&b&&b<=32&&!(a&3)&&std::uint64_t(a)+b*16<=ram.size()&&last_dma<0x7fffffffu);
+                        std::vector<DmaWrite> batch;std::size_t total=outbound_bytes;
+                        for(U j=0;j<b;++j){const U p=a+j*16,src=physical(read(p,4)),dest=read(p+4,4),len=read(p+8,4),attr=read(p+12,4);
+                            U dst=physical(dest);if((dest>=0x20000000u&&dest<0x22000000u)||(dest>=0x30100000u&&dest<0x32000000u))dst=dest&0x01ffffffu;
+                            check(!attr&&len&&!(src&3)&&!(dst&15)&&!(len&15)&&std::uint64_t(src)+len<=ram.size()&&std::uint64_t(dst)+len<=ee_ram_size&&total+len<=0x100000u);
+                            batch.push_back({dst,std::vector<B>(ram.begin()+src,ram.begin()+src+len)});total+=len;
+                        }
+                        for(auto& t:batch)outbound.push_back(std::move(t));outbound_bytes=total;complete(++last_dma);continue;
+                    }else if(imp.library=="sifman"&&imp.ordinal==8){
+                        check(a&&a<=last_dma);complete(0xffffffffu);continue; // synchronous staged copy
                     }else if(imp.library=="vblank"&&(imp.ordinal==8||imp.ordinal==9)){
                         check(a<=1);
                         if(imp.ordinal==8){check(b<=127&&mapped(d,4)&&!(d&3)&&vblank_handlers.size()<32);
@@ -234,10 +258,16 @@ public:
                         }
                     }else if(imp.library=="thbase"){
                         switch(imp.ordinal){
-                        case 4:check(mapped(read(a+8,4),4));complete(sync.create_thread(read(a,4),read(a+8,4),read(a+12,4),read(a+16,4),c.r[28]));continue;
+                        case 4:check(mapped(read(a+8,4),4));complete(sync.create_thread(read(a,4),read(a+8,4),read(a+12,4),read(a+16,4),c.r[28],read(a+4,4)));continue;
                         case 6:sync.start_thread(a,b);complete(0);continue;
                         case 8:check(sync.current!=1);sync.finish();continue;
                         case 20:complete(sync.current);continue;
+                        case 22:{
+                            check(b&&!(b&3)&&b<=ram.size()&&68<=ram.size()-b);
+                            const auto status=sync.thread_status(a);
+                            for(unsigned i=0;i<status.size();++i)write(b+i*4,status[i],4);
+                            complete(0);continue;
+                        }
                         }
                     }else if(imp.library=="thsemap"){
                         switch(imp.ordinal){

@@ -10,7 +10,7 @@ class IopSync {
 public:
     using U=std::uint32_t;
     enum class State {free,dormant,ready,running,event,sema,rpc,finished};
-    struct Thread {IopCpu cpu{};State state=State::free;U entry=0,sp=0,gp=0,priority=0,id=0,bits=0,mode=0,out=0;std::uint64_t ticket=0;};
+    struct Thread {IopCpu cpu{};State state=State::free;U entry=0,sp=0,gp=0,priority=0,id=0,bits=0,mode=0,out=0,attr=0,option=0,stack_base=0,stack_size=0,initial_priority=0;std::uint64_t ticket=0;};
     struct Event {bool used=false;U attr=0,bits=0;};
     struct Sema {bool used=false;U attr=0,count=0,max=0;};
     std::array<Thread,32> threads{};
@@ -30,19 +30,29 @@ public:
     IopSync(U bottom,U top,U entry,U gp){
         require(bottom<=top&&top<=0x1f0000);
         bottom_=bottom;top_=top;
-        auto& t=threads[1];t.state=State::running;t.priority=64;t.cpu.pc=entry;t.cpu.r[28]=gp;t.cpu.r[29]=0x1fffe0;t.cpu.r[31]=return_pc;
+        auto& t=threads[1];t.state=State::running;t.priority=t.initial_priority=64;t.attr=0x02000000;t.entry=entry;t.gp=gp;t.stack_base=0x1ff800;t.stack_size=0x800;t.sp=0x1fffe0;t.cpu.pc=entry;t.cpu.r[28]=gp;t.cpu.r[29]=0x1fffe0;t.cpu.r[31]=return_pc;
     }
     void restart_main(U entry,U gp){
         require(threads[1].state==State::finished);
-        auto& t=threads[1];t={};t.state=State::running;t.priority=64;t.cpu.pc=entry;t.cpu.r[28]=gp;t.cpu.r[29]=0x1fffe0;t.cpu.r[31]=return_pc;current=1;
+        auto& t=threads[1];t={};t.state=State::running;t.priority=t.initial_priority=64;t.attr=0x02000000;t.entry=entry;t.gp=gp;t.stack_base=0x1ff800;t.stack_size=0x800;t.sp=0x1fffe0;t.cpu.pc=entry;t.cpu.r[28]=gp;t.cpu.r[29]=0x1fffe0;t.cpu.r[31]=return_pc;current=1;
     }
     IopCpu& cpu(){return threads.at(current).cpu;}
     static void complete(IopCpu& c,U value){if(c.load_reg&&c.load_reg!=2)c.r[c.load_reg]=c.load_value;c.load_reg=0;c.r[2]=value;c.pc=c.r[31];}
-    U create_thread(U attr,U entry,U size,U priority,U gp){
+    U create_thread(U attr,U entry,U size,U priority,U gp,U option=0){
         require((attr==0x02000000u||attr==0x01000000u)&&entry&&!(entry&3)&&entry<bottom_&&size>=64&&size<=0x100000&&priority>=1&&priority<=126);
         size=(size+15)&~15u;require(top_-bottom_>=size);
         U id=2;while(id<threads.size()&&threads[id].state!=State::free)++id;require(id<threads.size());
-        auto& t=threads[id];t.state=State::dormant;t.entry=entry;t.priority=priority;t.sp=top_-16;t.gp=gp;top_-=size;return id;
+        auto& t=threads[id];t.state=State::dormant;t.entry=entry;t.priority=t.initial_priority=priority;t.attr=attr;t.option=option;t.sp=top_-16;t.gp=gp;top_-=size;t.stack_base=top_;t.stack_size=size;return id;
+    }
+    std::array<U,17> thread_status(U id)const{
+        if(!id)id=current;
+        require(id<threads.size()&&threads[id].state!=State::free);
+        const auto& t=threads[id];
+        const U status=t.state==State::running?1:t.state==State::ready?2:
+            (t.state==State::event||t.state==State::sema||t.state==State::rpc)?4:16;
+        const U wait=t.state==State::event?4:t.state==State::sema?3:t.state==State::rpc?1:0;
+        return {t.attr,t.option,status,t.entry,t.stack_base,t.stack_size,t.gp,t.initial_priority,t.priority,wait,
+            (wait==3||wait==4)?t.id:0,0,0,0,0,0,0};
     }
     void start_thread(U id,U arg){require(id>1&&id<threads.size()&&threads[id].state==State::dormant);auto& t=threads[id];t.cpu={};t.cpu.pc=t.entry;t.cpu.r[4]=arg;t.cpu.r[28]=t.gp;t.cpu.r[29]=t.sp;t.cpu.r[31]=return_pc;ready(t);}
     U create_event(U attr,U bits){require(attr==0||attr==2);U id=slot(events);events[id]={true,attr,bits};return id;}

@@ -9,7 +9,7 @@ U64 sx32(U32 x){return U64(x) | ((x&0x80000000u)?0xffffffff00000000ULL:0);}
 U64 sx16(U32 x){return U64(x&0xffffu) | ((x&0x8000u)?0xffffffffffff0000ULL:0);}
 bool lt(U64 a,U64 b){return (a^(1ULL<<63))<(b^(1ULL<<63));}
 // Diagnostic subset only: ordinary IEEE finite values, excluding subnormal
-// inputs/results and inexact operations. EE flags and non-IEEE extrema are
+// inputs/results. Finite inexact arithmetic is approximated toward zero. EE flags and non-IEEE extrema are
 // not modelled. Unsupported inputs stop before changing architectural state.
 bool normal_or_zero(U32 x) {
     const U32 exponent=x&0x7f800000u;
@@ -25,7 +25,8 @@ bool arithmetic(U32 a,U32 b,U32 op,U32& result){
         case 3:if(y==0)return false;z=x/y;break;default:return false;}
     if(!std::isfinite(z)||std::fabs(z)>std::numeric_limits<float>::max())return false;
     float f=static_cast<float>(z);
-    if(double(f)!=z||!normal_or_zero(bits(f)))return false;
+    if(std::fabs(double(f))>std::fabs(z))f=std::nextafter(f,0.0f);
+    if(!normal_or_zero(bits(f)))return false;
     result=bits(f);return true;
 }
 U64 satpair(U64 a,U64 b){
@@ -43,7 +44,7 @@ StepResult step(EeCpu& c,EeMemory& m){
     const auto a=c.gpr[rs].lo,b=c.gpr[rt].lo;
     auto put=[&](U32 r,U64 x){if(r)c.gpr[r].lo=x;};
     bool branch=false,annul=false;U32 dest=0;
-    const bool control=(op>=2&&op<=7)||(op>=20&&op<=23)||(op==1&&rt<=3)||(op==0&&(fn==8||fn==9));
+    const bool control=(op>=2&&op<=7)||(op>=20&&op<=23)||(op==1&&rt<=3)||(op==17&&rs==8&&rt<=3)||(op==0&&(fn==8||fn==9));
     if(c.delay&&control)return stop(Stop::branch_in_delay);
     auto jump=[&](U32 d){branch=true;dest=d;};
     auto cond=[&](bool t){jump(t?p+4+U32(sx16(imm)*4):p+8);};
@@ -115,8 +116,8 @@ StepResult step(EeCpu& c,EeMemory& m){
             else return stop(Stop::unsupported);
             break;
         case 16:
-            if((w&0x7ff)==0&&(rd==12||rd==14||rd==30)){
-                auto& value=rd==12?c.cop0_status:rd==14?c.cop0_epc:c.cop0_error_epc;
+            if((w&0x7ff)==0&&(rd==12||rd==14||rd==30||rd==28||rd==29)){
+                auto& value=rd==12?c.cop0_status:rd==14?c.cop0_epc:rd==28?c.cop0_taglo:rd==29?c.cop0_taghi:c.cop0_error_epc;
                 if(rs==0)put(rt,sx32(value));
                 else if(rs==4)value=U32(b);
                 else return stop(Stop::unsupported);
@@ -136,6 +137,18 @@ StepResult step(EeCpu& c,EeMemory& m){
                     if(rt)return stop(Stop::unsupported);
                     result=fn==5?(x&0x7fffffffu):fn==7?(x^0x80000000u):x;
                     c.fpr[sa]=result;
+                }else if((fn==0x30||fn==0x32||fn==0x34||fn==0x36)&&!sa){
+                    // EE compares exponent-255 values as extended finite magnitudes;
+                    // exponent-zero values behave as signed zero, including denormals.
+                    U32 a=x,b=y;if(!(a&0x7f800000u))a=0;if(!(b&0x7f800000u))b=0;
+                    const auto key=[](U32 v){return (v&0x80000000u)?~v:(v^0x80000000u);};
+                    bool yes=fn==0x32?a==b:fn==0x34?key(a)<key(b):fn==0x36?key(a)<=key(b):false;
+                    c.fcr31=(c.fcr31&~(1u<<23))|(yes?(1u<<23):0);
+                }else if(fn==0x24&&!rt){
+                    if(!normal_or_zero(x))return stop(Stop::unsupported);
+                    const double v=std::trunc(double(as_float(x)));
+                    if(v<-2147483648.0||v>=2147483648.0)return stop(Stop::unsupported);
+                    c.fpr[sa]=U32(static_cast<std::int64_t>(v));
                 }else if(fn<=3){
                     if(!arithmetic(x,y,fn,result))return stop(Stop::unsupported);
                     c.fpr[sa]=result;
@@ -143,6 +156,13 @@ StepResult step(EeCpu& c,EeMemory& m){
                     if(sa||!arithmetic(x,y,fn-0x18,result))return stop(Stop::unsupported);
                     c.fpu_acc=result;
                 }else return stop(Stop::unsupported);
+            }else if(rs==8&&rt<=3){
+                const bool yes=((c.fcr31>>23)&1u)==(rt&1u);
+                if(yes||rt<2)cond(yes);else annul=true;
+            }else if(rs==20&&fn==0x20&&!rt){
+                const U32 x=c.fpr[rd];const auto v=std::int64_t(x)-(x&0x80000000u?0x100000000LL:0);
+                float f=static_cast<float>(v);if(std::fabs(double(f))>std::fabs(double(v)))f=std::nextafter(f,0.0f);
+                c.fpr[sa]=bits(f);
             }else{
                 if((w&0x7ff)!=0)return stop(Stop::unsupported);
                 if(rs==4)c.fpr[rd]=U32(b);
@@ -271,7 +291,12 @@ StepResult step(EeCpu& c,EeMemory& m){
             const std::uint8_t bytes[]={std::uint8_t(b),std::uint8_t(b>>8)};
             m.write(addr,bytes,2);break;
         }
-        case 47:if(rt!=0x18&&rt!=0x1a&&rt!=0x10)return stop(Stop::unsupported);break; // unified RAM cache maintenance
+        case 47:
+            // Unified uncached RAM: index tag reads expose an invalid cache line;
+            // supported writeback/invalidation operations have no dirty data.
+            if(rt==0x10){c.cop0_taglo=0;c.cop0_taghi=0;}
+            else if(rt!=0x14&&rt!=0x18&&rt!=0x1a)return stop(Stop::unsupported);
+            break;
         case 49:c.fpr[rt]=m.read32(U32(a+sx16(imm)));break;
         case 57:{
             const U32 addr=U32(a+sx16(imm)),v=c.fpr[rt];if(addr&3)return stop(Stop::memory_fault);

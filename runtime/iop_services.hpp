@@ -31,7 +31,7 @@ public:
     std::optional<U> submit(EeMemory& ee,U descriptors,U count);
     bool completed(U id)const{return id&&id<=last_dma_;}
     bool deliver(EeMemory& ee);
-    bool on_vblank(unsigned end);
+    bool on_vblank(EeMemory& ee,unsigned end);
     bool reply_pending()const{return !reply_.empty();}
     const std::string& last_error()const{return last_error_;}
     bool rpc_ready()const{return rpc_ready_;}
