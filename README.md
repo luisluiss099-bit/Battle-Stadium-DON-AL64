@@ -174,3 +174,7 @@ Implemented signed ADDI, preserving upper GPR bits and delay-slot execution; ove
 ### SIO2 DMA configuration checkpoint
 
 Added bounded SIO2 input/output block staging, dmacman slice DMA configuration/start for channels 11/12, and disconnected peripheral responses. The original ISO now advances past the dmacman:28 import within the same RPC, then stops at thbase:33 (a0=300); runtime count remains 519,653,907 because this is within the same EE syscall. Synthetic PIO/DMA tests and all 14 CTest plus 5 Python suites pass locally. Actual controller/card behavior and complete original DMA exchange remain unverified. Both scanout buffers are black and audio silent; no playable release.
+
+### IOP delay, alarm and deferred SIF0 checkpoint
+
+Implemented timed DelayThread, guest alarm callbacks with rearming and cancellation, and deferred ordinary SIF0 payloads when asynchronous workers finish before EE reception is rearmed. All 14 CTest and five Python tests passed locally. Original ISO passed thbase:33 and thbase:35, then the former unarmed SIF0 failure, reaching 523,843,534 runtime iterations at EE PC 0x2d3ce0 writing GIF CHCR 0x104. Scanout still black, audio silent. No playable build. Reference for API contracts: https://ps2dev.github.io/ps2sdk/thbase_8h.html .

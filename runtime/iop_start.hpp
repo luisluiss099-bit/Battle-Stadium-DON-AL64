@@ -145,6 +145,7 @@ public:
     }
     // Commit the staged ordinary SIF0 data writes only after a guest run succeeds.
     // No command/IRQ attributes are supported here; the receive chain stays armed.
+    bool pending_dma()const{return !outbound.empty();}
     bool flush_dma(EeMemory& ee){
         if(outbound.empty())return true;
         if(!ee.dmac().sif0_armed())return false;

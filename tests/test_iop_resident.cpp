@@ -115,7 +115,10 @@ int main(){
     for(unsigned i=0;i<16;++i)di.bytes[0x190+i]=B(3*i+1);
     x=dm.load(di,ram);check(x.stop==IopStartResult::Stop::returned&&x.result==1);
     check(ram[di.base+0x108]==1&&ram[di.base+0x10c]==0&&ram[di.base+0x10e]==4&&ram[di.base+0x11c]==64);
-    EeMemory ee;check(!dm.flush_dma(ee)&&ee.read8(0x2000)==0);ee.dmac().arm_sif0();check(dm.flush_dma(ee)&&ee.dmac().sif0_armed());
+    EeMemory ee;check(dm.pending_dma()&&!dm.flush_dma(ee)&&ee.read8(0x2000)==0);
+    auto delayed=dm;check(delayed.pending_dma()&&!delayed.flush_dma(ee));
+    ee.dmac().arm_sif0();check(delayed.flush_dma(ee)&&!delayed.pending_dma()&&ee.dmac().sif0_armed());
+    check(delayed.flush_dma(ee)&&dm.pending_dma());
     for(unsigned i=0;i<16;++i)check(ee.read8(0x2000+i)==3*i+1);
     // Guest allocations share the host/module reservation map and obey 256-byte alignment.
     IopAllocations heap{{0x10000,0x210},{0x48000,0x100},{0x1c0000,0x40000}};

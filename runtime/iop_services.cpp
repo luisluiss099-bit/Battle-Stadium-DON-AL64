@@ -215,19 +215,23 @@ bool IopServices::tick(EeMemory& ee){
     auto machine=*machine_;auto ram=ram_;auto alloc=allocations_;
     if(machine.timer_pending()&&!machine.on_timer(ram,last_error_,&alloc))return false;
     if(machine.device_irq_pending()||machine.delayed_worker_ready()||machine.alarm_pending()){auto r=machine.run(ram,100000,nullptr,&alloc);if(r.stop!=IopStartResult::Stop::quiescent&&r.stop!=IopStartResult::Stop::returned){last_error_="IOP device worker pc="+std::to_string(r.pc)+" "+r.detail;return false;}}
-    if(!machine.flush_dma(ee)){last_error_="IOP device SIF0 chain not armed";return false;}
+    // An asynchronous worker may finish while the EE is servicing a prior SIF0 interrupt.
+    // Keep the staged payload until the receive chain is rearmed.
+    machine.flush_dma(ee);
     machine_=std::move(machine);ram_=std::move(ram);allocations_=std::move(alloc);return true;
 }
 bool IopServices::on_vblank(EeMemory& ee,unsigned end){
     if(!machine_||!machine_->has_vblank(end))return true;
     auto machine=*machine_;auto ram=ram_;auto alloc=allocations_;
     if(!machine.on_vblank(end,ram,last_error_,&alloc))return false;
-    if(!machine.flush_dma(ee)){last_error_="SIF0 receive chain not armed";return false;}
+    machine.flush_dma(ee);
     machine_=std::move(machine);ram_=std::move(ram);allocations_=std::move(alloc);return true;
 }
 bool IopServices::deliver(EeMemory& ee){
     if(reboot_ticks_&&!--reboot_ticks_)ee.sif().iop_publish(mailbox,0x70000);
-    if(reply_.empty()||!ee.dmac().sif0_armed())return false;
+    if(!ee.dmac().sif0_armed())return false;
+    if(machine_&&!machine_->flush_dma(ee))return false;
+    if(reply_.empty())return false;
     ee.write(ee_receive_,reply_.data(),reply_.size());reply_.clear();ee.dmac().complete_sif0();return true;
 }
 }
