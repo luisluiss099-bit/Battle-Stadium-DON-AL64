@@ -281,6 +281,20 @@ StepResult step(EeCpu& c,EeMemory& m){
                 const unsigned width=sa==3?32:16;const U64 mask=(1ULL<<width)-1,sign=1ULL<<(width-1);
                 auto select=[&](U64 x,U64 y){U64 z=0;for(unsigned i=0;i<64;i+=width){U64 u=(x>>i)&mask,v=(y>>i)&mask;bool less=(u^sign)<(v^sign);z|=(fn==0x28?(less?u:v):(less?v:u))<<i;}return z;};
                 const auto lo=select(a,b),hi=select(c.gpr[rs].hi,c.gpr[rt].hi);if(rd)c.gpr[rd]={lo,hi};
+            }else if(!rs&&(fn==0x34||fn==0x36||fn==0x37||fn==0x3c||fn==0x3e||fn==0x3f)){
+                const unsigned width=fn<0x3c?16:32,sh=sa&(width-1);const U64 mask=(1ULL<<width)-1;
+                auto shift=[&](U64 x){U64 z=0;for(unsigned i=0;i<64;i+=width){U64 v=(x>>i)&mask;if((fn&3)==0)v<<=sh;else{const bool neg=(v>>(width-1))!=0;v>>=sh;if((fn&3)==3&&neg)v|=mask^(mask>>sh);}z|=(v&mask)<<i;}return z;};
+                if(rd)c.gpr[rd]={shift(b),shift(c.gpr[rt].hi)};
+            }else if((fn==8||fn==0x28)&&(sa==18||sa==22||sa==26)){
+                const unsigned width=sa==18?32:sa==22?16:8;const U64 mask=(1ULL<<width)-1;
+                U64 x=fn==8?a:c.gpr[rs].hi,y=fn==8?b:c.gpr[rt].hi;
+                auto interleave=[&](unsigned start){U64 z=0;for(unsigned i=0;i<64/(2*width);++i){unsigned k=start+i*width;z|=((y>>k)&mask)<<(2*i*width);z|=((x>>k)&mask)<<((2*i+1)*width);}return z;};
+                if(rd)c.gpr[rd]={interleave(0),interleave(32)};
+            }else if(fn==0x28&&sa==27){
+                // QFSRV extracts 128 bits from the 256-bit rs:rt concatenation.
+                const U64 words[]={b,c.gpr[rt].hi,a,c.gpr[rs].hi};unsigned n=c.sa_bits&127,k=n/64,r=n%64;
+                auto funnel=[&](unsigned i){return r?(words[i]>>r)|(words[i+1]<<(64-r)):words[i];};
+                if(rd)c.gpr[rd]={funnel(k),funnel(k+1)};
             }else if(fn==8&&sa==27){
                 auto pack=[](U64 lo,U64 hi){U64 z=0;for(unsigned i=0;i<4;++i){z|=((lo>>(16*i))&255)<<(8*i);z|=((hi>>(16*i))&255)<<(32+8*i);}return z;};
                 const auto lo=pack(b,c.gpr[rt].hi),hi=pack(a,c.gpr[rs].hi);if(rd)c.gpr[rd]={lo,hi};

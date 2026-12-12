@@ -44,6 +44,14 @@ int main(){
     check(step(c,m).stop==Stop::none&&c.pc==0x2310&&c.gpr[0].lo==0);
     word(m,0x2310,(7u<<21)|(31u<<16)|(10u<<11)|(3u<<6)|0x3fu);
     check(step(c,m).stop==Stop::none&&c.gpr[10].lo==0xfffffffff0000000ULL);
+    // Movie motion compensation: lane shifts, unpack and funnel shift with aliasing.
+    c.pc=0x2314;c.gpr[25]={~0ULL,~0ULL};word(m,0x2314,0x7019cbf6);
+    check(step(c,m).stop==Stop::none&&c.gpr[25].lo==0x0001000100010001ULL&&c.gpr[25].hi==c.gpr[25].lo);
+    c.gpr[10]={0x0807060504030201ULL,0x100f0e0d0c0b0a09ULL};word(m,0x2318,0x700a4688);
+    check(step(c,m).stop==Stop::none&&c.gpr[8].lo==0x0004000300020001ULL&&c.gpr[8].hi==0x0008000700060005ULL);
+    c.gpr[8]={0x0706050403020100ULL,0x0f0e0d0c0b0a0908ULL};c.gpr[9]={0x1716151413121110ULL,0x1f1e1d1c1b1a1918ULL};c.sa_bits=8;
+    word(m,0x231c,0x71084ee8); // QFSRV r9,r8,r8, aliased source halves
+    check(step(c,m).stop==Stop::none&&c.gpr[9].lo==0x0807060504030201ULL&&c.gpr[9].hi==0x000f0e0d0c0b0a09ULL);
     c.pc=0x1028;
     word(m,0x1028,(3u<<26)|(0x1100u>>2));word(m,0x102c,0);
     check(step(c,m).stop==Stop::none&&c.gpr[31].lo==0x1030&&c.delay);

@@ -248,3 +248,7 @@ Allow the unused rs field of immediate arithmetic shifts to be ignored, includin
 ### SPR_TO source chains
 
 Support channel 9 CHCR 0x105 with RAM source-chain tags REFE/CNT/NEXT/REF/END, bounded payload copies into wrapping scratchpad, completion register updates and IRQ status. Unsupported stack/stall/tag-forwarding modes stop explicitly. Regression verifies REF + inline END, 16 KiB destination wrap, final registers and invalid-chain rollback. All 15 native CTest suites and five Python checks passed locally. Original-disc continuation after the previous 0x106d90 stop remains to be verified. This is not a playable release. No external code or game data added. Hardware reference: https://psi-rockin.github.io/ps2tek/ .
+
+### Movie SIMD motion compensation checkpoint
+
+The original ISO passed SPR_TO DMA and reached iteration 3,988,537,403, EE PC 0x106ef4, instruction 0x7019cbf6 (PSRLH). Added packed halfword/word immediate shifts, lower/upper word/halfword/byte interleave, and QFSRV 128-bit funnel shift. All 15 native CTest suites and five Python checks pass locally. Original-disc continuation after these instructions remains to be verified. SPR_TO revision ff2f7ac passed Android ARM64 and native CI. No gameplay, movie display or Android device verification yet. No third-party implementation source or game assets added. Opcode reference: Toshiba TX79 instruction set.
