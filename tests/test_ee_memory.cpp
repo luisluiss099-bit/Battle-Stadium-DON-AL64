@@ -78,9 +78,18 @@ int main(){
     write32(0x4050,0);write32(0x4054,0x80);write32(0x4058,0x3b);
     write32(0x10009030,0x4000);write32(0x10009000,0x105);
     require(image.memory.read32(0x10003c40)==0x0404&&image.memory.read32(0x10009030)==0x4060&&!(image.memory.read32(0x10009000)&0x100)&&(image.memory.read32(0x1000e010)&2),"VIF1 chain complete");
+    // SPR tag and inline payload wrap at 16 KiB; TTE carries two actual VIF words.
+    write32(0x70003ff0,0x70000001);write32(0x70003ff4,0);write32(0x70003ff8,0x01000303);write32(0x70003ffc,0);
+    write32(0x70000000,0x01000202);write32(0x70000004,0);write32(0x70000008,0);write32(0x7000000c,0);
+    write32(0x10009030,0x80003ff0);write32(0x10009000,0x145);
+    require(image.memory.read32(0x10003c40)==0x0202&&image.memory.read32(0x10009030)==0x80000010&&image.memory.read32(0x10009010)==0x80000010,"SPR VIF inline wrap");
+    // RAM REF tag points to SPR; next END tag stays in RAM.
+    write32(0x4100,0x30000001);write32(0x4104,0x80000000);write32(0x4110,0x70000000);write32(0x4114,0);
+    write32(0x70000000,0x01000505);write32(0x10009030,0x4100);write32(0x10009000,0x105);
+    require(image.memory.read32(0x10003c40)==0x0505&&image.memory.read32(0x10009030)==0x4120,"SPR VIF REF payload");
     // Invalid stream rolls back VIF and DMAC state.
     write32(0x4000,0x70000001);write32(0x4010,0x01000101);write32(0x4014,0x14000000);write32(0x10009030,0x4000);
-    rejected([&]{write32(0x10009000,0x105);});require(image.memory.read32(0x10003c40)==0x0404&&image.memory.read32(0x10009030)==0x4000,"VIF1 chain rollback");
+    rejected([&]{write32(0x10009000,0x105);});require(image.memory.read32(0x10003c40)==0x0505&&image.memory.read32(0x10009030)==0x4000,"VIF1 chain rollback");
     // IPU initialization: table data is consumed, with completion only when full.
     EeIpu ipu;std::uint8_t iq[16];for(unsigned j=0;j<16;++j)iq[j]=j;
     require(!ipu.write(0x10002010,0x40000000)&&ipu.read(0x10002010)==0,"IPU reset");

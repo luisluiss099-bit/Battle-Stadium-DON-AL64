@@ -206,3 +206,7 @@ Original-disc input sequence Left at 600M, Circle at 700/800/900M (20M iteration
 ### Persistent Android frontend (development)
 
 The runtime now exposes an owned session with bounded execution slices, GS scanout, digital input, and a bounded stereo PCM buffer. JNI owns a duplicated local ISO descriptor, and the Android Activity uses a worker thread, bitmap presentation, touch/gamepad button mapping and AudioTrack. This is an experimental integration, not an Android gameplay verification: no physical Android device test has been performed. Dual-circuit blending, analog-axis input, exact timing and audio pacing remain incomplete. The native session, scanout and PCM fixture tests pass locally. The original-disc host probe passed the card warning and health screen, progressed past PSMT8 sampling, and encountered an EE byte read of VIF1 CHCR at 3,962,951,876 iterations. Byte lanes of mapped DMAC registers are now supported. No third-party code or game assets added.
+
+### VIF1 scratchpad source chains
+
+Original-disc trace passes the CHCR byte read and write, then starts CHCR 0x145 with TADR 0x80000080 at iteration 3,962,952,208. VIF/GIF source-chain walking now distinguishes the SPR address bit, wraps within 16 KiB, supports inline TTE words and REF payloads, and preserves the SPR bit in completion registers. All 15 native CTest suites and five Python tests pass locally. Original-disc completion of this chain remains to be verified. The previous revision 44ee8e5 passed Android ARM64 compilation and native CI; no device gameplay has been verified.

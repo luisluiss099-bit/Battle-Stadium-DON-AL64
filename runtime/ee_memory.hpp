@@ -44,26 +44,31 @@ class EeMemory {
             throw std::out_of_range("EE address outside physical RAM");
     }
     // Walk VIF1 or GIF source-chain tags without mutating hardware state until the
-    // whole stream has been consumed. Only main RAM (no SPR or REF stall).
+    // whole stream has been consumed. Supports RAM and wrapping SPR addresses; no REF stall.
     void graphics_chain(std::uint32_t control,bool gif){
         using U=std::uint32_t;
         std::vector<std::uint8_t> stream;
         std::array<U,2> stack{};unsigned depth=0;
         const U base=gif?0x1000a000u:0x10009000u;
         if(gif&&((control&0x40)||pending_gif_))throw std::out_of_range("unsupported GIF chain state");
-        U tadr=dmac_.read(base+0x30);if(tadr&0x80000000u)throw std::out_of_range("scratchpad DMA tag unsupported");
-        U cursor=physical(tadr),madr=0,tag=0;bool end=false;
-        auto append=[&](U p,std::size_t n){check(p,n);if(n>8*1024*1024-stream.size())throw std::out_of_range("VIF DMA stream limit");stream.insert(stream.end(),ram_.begin()+p,ram_.begin()+p+n);};
+        auto normalize=[&](U p){return p&0x80000000u?0x80000000u|(p&0x3fffu):physical(p);};
+        auto advance=[](U p,U n){return p&0x80000000u?0x80000000u|((p+n)&0x3fffu):p+n;};
+        auto dma_word=[&](U p){if(p&0x80000000u)return read32(0x70000000u|(p&0x3fffu));check(p,4);return read32(p);};
+        U cursor=normalize(dmac_.read(base+0x30)),madr=0,tag=0;bool end=false;
+        auto append=[&](U p,std::size_t n){
+            if(n>8*1024*1024-stream.size())throw std::out_of_range("VIF DMA stream limit");
+            if(p&0x80000000u){while(n){auto off=p&0x3fffu;auto k=std::min(n,scratch_.size()-off);stream.insert(stream.end(),scratch_.begin()+off,scratch_.begin()+off+k);p=advance(p,U(k));n-=k;}}
+            else{check(p,n);stream.insert(stream.end(),ram_.begin()+p,ram_.begin()+p+n);}
+        };
         if(dmac_.read(base+0x20)||(control&0x30))throw std::out_of_range("resumed VIF DMA unsupported");
         for(unsigned i=0;i<16384;++i){
-            if(cursor&15)throw std::out_of_range("VIF DMA tag alignment");check(cursor,16);
-            tag=read32(cursor);U raw=read32(cursor+4),id=(tag>>28)&7,qwc=tag&65535,bytes=qwc*16;
-            if(raw&0x80000000u)throw std::out_of_range("scratchpad DMA unsupported");
-            U target=physical(raw&0x7fffffffu),next=cursor+16;
+            if(cursor&15)throw std::out_of_range("VIF DMA tag alignment");if(!(cursor&0x80000000u))check(cursor,16);
+            tag=dma_word(cursor);U raw=dma_word(advance(cursor,4)),id=(tag>>28)&7,qwc=tag&65535,bytes=qwc*16;
+            U target=normalize(raw),next=advance(cursor,16);
             madr=(id==0||id==3||id==4)?target:next;
             if((madr&15)||id==4)throw std::out_of_range("VIF DMA payload alignment/stall");
-            if(control&0x40)append(cursor+8,8);
-            append(madr,bytes);madr+=bytes;
+            if(control&0x40)append(advance(cursor,8),8);
+            append(madr,bytes);madr=advance(madr,bytes);
             switch(id){
             case 0:cursor=next;end=true;break;
             case 1:cursor=madr;break;
