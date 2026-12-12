@@ -24,9 +24,9 @@ public final class MainActivity extends Activity {
         TextView heading=new TextView(this);heading.setText("Battle Stadium D.O.N AL64");heading.setTextSize(22);heading.setTypeface(null,Typeface.BOLD);root.addView(heading);
         TextView info=new TextView(this);info.setText("v0.0.9 • Diagnóstico ARM64\nNão é um jogo jogável. Selecione sua ISO PS2 original descompactada ou o ELF SLPS_256.75. Processamento local, sem envio de arquivos.");root.addView(info);
         choose=new Button(this);choose.setText("Selecionar ISO / ELF");root.addView(choose);
-        choose.setOnClickListener(v->{if(!busy){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,1);}});
+        choose.setOnClickListener(new View.OnClickListener(){public void onClick(View v){if(!busy){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");startActivityForResult(i,1);}}});
         Button copy=new Button(this);copy.setText("Copiar log");root.addView(copy);
-        copy.setOnClickListener(v->{ClipboardManager c=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);c.setPrimaryClip(ClipData.newPlainText("AL64 log",log.getText()));});
+        copy.setOnClickListener(new View.OnClickListener(){public void onClick(View v){ClipboardManager c=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);c.setPrimaryClip(ClipData.newPlainText("AL64 log",log.getText()));}});
         ScrollView scroll=new ScrollView(this);log=new TextView(this);log.setTypeface(Typeface.MONOSPACE);log.setText("Aguardando arquivo original.");log.setTextIsSelectable(true);scroll.addView(log);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
     }
@@ -34,14 +34,14 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request,result,data);
         if(request!=1||result!=RESULT_OK||data==null||data.getData()==null||busy)return;
         Uri uri=data.getData();busy=true;choose.setEnabled(false);log.setText("Carregando arquivo e executando diagnóstico...");
-        new Thread(()->{
+        new Thread(new Runnable(){public void run(){
             String output;
             try(ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(uri,"r")){
                 if(fd==null)throw new IllegalStateException("Arquivo indisponível");
                 output=nativeProbe(fd.getFd(),2000000);
             }catch(Exception ex){output="Erro: "+ex.getMessage();}
             final String message=output;
-            runOnUiThread(()->{if(!isDestroyed()){log.setText(message);busy=false;choose.setEnabled(true);}});
-        },"al64-probe").start();
+            runOnUiThread(new Runnable(){public void run(){if(!isDestroyed()){log.setText(message);busy=false;choose.setEnabled(true);}}});
+        }},"al64-probe").start();
     }
 }
