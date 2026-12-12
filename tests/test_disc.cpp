@@ -2,6 +2,7 @@
 #include <stdexcept>
 #include <iostream>
 #include <cstring>
+#include <algorithm>
 using namespace al64;
 using U=std::uint32_t;using B=std::vector<std::uint8_t>;
 void check(bool b){if(!b)throw std::runtime_error("Disc check failed");}
