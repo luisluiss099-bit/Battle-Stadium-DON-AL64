@@ -43,7 +43,7 @@ StepResult step(EeCpu& c,EeMemory& m){
     const auto a=c.gpr[rs].lo,b=c.gpr[rt].lo;
     auto put=[&](U32 r,U64 x){if(r)c.gpr[r].lo=x;};
     bool branch=false,annul=false;U32 dest=0;
-    const bool control=(op>=2&&op<=7)||(op>=20&&op<=23)||(op==0&&(fn==8||fn==9));
+    const bool control=(op>=2&&op<=7)||(op>=20&&op<=23)||(op==1&&rt<=3)||(op==0&&(fn==8||fn==9));
     if(c.delay&&control)return stop(Stop::branch_in_delay);
     auto jump=[&](U32 d){branch=true;dest=d;};
     auto cond=[&](bool t){jump(t?p+4+U32(sx16(imm)*4):p+8);};
@@ -77,7 +77,10 @@ StepResult step(EeCpu& c,EeMemory& m){
             default:return stop(Stop::unsupported);
             }break;
         case 1:
-            if(rt==0x18)c.sa_bits=U32((a^imm)&15)*8;
+            if(rt<=3){
+                const bool take=(rt&1)?!lt(a,0):lt(a,0);
+                if(take||rt<2)cond(take);else annul=true;
+            }else if(rt==0x18)c.sa_bits=U32((a^imm)&15)*8;
             else if(rt==0x19)c.sa_bits=U32((a^imm)&7)*16;
             else return stop(Stop::unsupported);
             break;

@@ -46,3 +46,7 @@ Adds 2 MiB independent IOP RAM and a synchronous bounded copy primitive for EE-t
 ## v0.0.11 — kernel table and direct aliases
 
 Guest-visible synthetic syscall table at 0x80070000. Registered guest functions can be dispatched via the table; direct RAM aliases map KSEG0/KSEG1 without privilege or TLB checks. Synthetic low kernel RAM is not original BIOS memory. Cache flush 0/2 is a no-op in the synchronous RAM-only reference model. Branch-likely, MOVZ/MOVN, SRA, LB/LBU supported. Timer 3 mode reads disabled reset state and accepts disabled clock selection/flag acknowledge only; active mode stops. No clock, INTC or real BIOS. Reference: https://ps2dev.github.io/ps2sdk/timer_8h_source.html and https://psi-rockin.github.io/ps2tek/.
+
+## v0.0.12
+
+REGIMM BLTZ/BGEZ/BLTZL/BGEZL and delay-slot tests. Host probe is exported as a CI artifact for local execution against user-owned files. No guest data in CI.

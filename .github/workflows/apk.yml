@@ -19,6 +19,6 @@ jobs:
       - run: bash android/build-apk.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: DON-AL64-v0.0.11-diagnostic-arm64
-          path: build/apk/DON-AL64-v0.0.11-diagnostic-arm64.apk
+          name: DON-AL64-v0.0.12-diagnostic-arm64
+          path: build/apk/DON-AL64-v0.0.12-diagnostic-arm64.apk
           if-no-files-found: error
