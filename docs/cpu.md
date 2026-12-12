@@ -38,3 +38,7 @@ ABI references (interface descriptions only): https://ps2dev.github.io/ps2sdk/ke
 ## v0.0.8 — cooperative scheduler
 
 Reference CPU contexts are saved per thread. StartThread initializes a guest stack, GP and argument, and schedules a runnable thread at syscall boundaries by priority, FIFO among equal priorities. RotateThreadReadyQueue supports the current priority only. ExitThread supports workers with another ready thread. WaitSema suspends the current thread when another is runnable; SignalSema transfers a permit to the oldest waiter. A wait with no runnable thread stops diagnostically, and deletion with pending waiters is unsupported. No timer preemption, interrupt handling, BIOS-perfect context layout, guest return trampoline, or IOP execution. A returning worker without ExitThread traps at an invalid return address. Syscall traces identify caller and active thread. Interface reference: https://ps2dev.github.io/ps2sdk/syscallnr_8h.html . Synthetic integration tests validate context preservation and wakeups; original game not validated by these tests.
+
+### SIF memory foundation
+
+Adds 2 MiB independent IOP RAM and a synchronous bounded copy primitive for EE-to-IOP and IOP-to-EE transfers. Invalid ranges are rejected before writing. This is host-side infrastructure only: not connected to guest SIF syscalls, no DMA tags, registers, transfer timing, IRQ, RPC, IOP instruction execution or BIOS modules. No fake completion is reported to the guest. Synthetic round-trip and bounds tests are included.
