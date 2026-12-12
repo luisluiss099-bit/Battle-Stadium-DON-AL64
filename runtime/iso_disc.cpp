@@ -12,6 +12,8 @@ U dual(const B* p){U x=le(p),y=U(p[7])|(U(p[6])<<8)|(U(p[5])<<16)|(U(p[4])<<24);
 IsoEntry record(const B* p,std::size_t n,U blocks){
     if(n<34||p[0]<34||p[0]>n||p[1]||p[26]||p[27]||(p[25]&0x80)||p[32]>p[0]-33)throw std::runtime_error("Unsupported ISO record");
     IsoEntry e{dual(p+2),dual(p+10),(p[25]&2)!=0};
+    e.name.assign(reinterpret_cast<const char*>(p+33),p[32]);
+    const unsigned year=1900u+p[18];e.date={p[25],p[23],p[22],p[21],p[20],p[19],B(year),B(year>>8)};
     if(Q(e.lba)*sector+e.size>Q(blocks)*sector)throw std::runtime_error("ISO extent outside volume");return e;
 }
 std::string norm(std::string s){for(char& c:s){if(c>='a'&&c<='z')c-=32;}auto i=s.find(';');if(i!=s.npos)s.resize(i);return s;}

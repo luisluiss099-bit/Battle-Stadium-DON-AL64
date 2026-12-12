@@ -1,9 +1,10 @@
 #pragma once
 #include "disc.hpp"
 #include <string>
+#include <array>
 #include <optional>
 namespace al64 {
-struct IsoEntry {std::uint32_t lba,size;bool directory;};
+struct IsoEntry {std::uint32_t lba,size;bool directory;std::string name{};std::array<std::uint8_t,8> date{};};
 // Read-only ISO9660, single extent, 2048-byte logical blocks.
 class IsoDisc {
     ReadAt read_;

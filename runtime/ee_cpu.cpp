@@ -210,6 +210,12 @@ StepResult step(EeCpu& c,EeMemory& m){
             else if(fn==0x28&&sa==0x10){
                 const auto h=satpair(c.gpr[rs].hi,c.gpr[rt].hi);
                 const auto l=satpair(a,b);if(rd)c.gpr[rd]={l,h};
+            }else if(fn==8&&(sa==8||sa==9||sa==10)){
+                auto packed=[&](U64 x,U64 y){U64 z=0;for(unsigned i=0;i<64;i+=8){U32 a=(x>>i)&255,b=(y>>i)&255;U32 v=sa==8?a+b:sa==9?a-b:((a^128)>(b^128)?255:0);z|=U64(v&255)<<i;}return z;};
+                auto lo=packed(a,b),hi=packed(c.gpr[rs].hi,c.gpr[rt].hi);if(rd)c.gpr[rd]={lo,hi};
+            }else if(fn==9&&(sa==0x12||sa==0x13)){
+                const auto h=sa==0x12?c.gpr[rs].hi&c.gpr[rt].hi:c.gpr[rs].hi^c.gpr[rt].hi;
+                const auto l=sa==0x12?a&b:a^b;if(rd)c.gpr[rd]={l,h};
             }else if(fn==0x29&&(sa==0x12||sa==0x13)){
                 const auto h=sa==0x12?c.gpr[rs].hi|c.gpr[rt].hi:~(c.gpr[rs].hi|c.gpr[rt].hi);
                 const auto l=sa==0x12?a|b:~(a|b);if(rd)c.gpr[rd]={l,h};

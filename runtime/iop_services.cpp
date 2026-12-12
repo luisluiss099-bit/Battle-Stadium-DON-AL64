@@ -73,14 +73,14 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
         // Reset the native HLE services after validation. BOOTEND refers only
         // to this native service environment; no IRX instruction execution.
         std::fill(ram_.begin(),ram_.end(),0);allocations_.clear();reply_.clear();
-        ee_receive_=0;rpc_ready_=false;cdvd_ready_=false;
+        ee_receive_=0;rpc_ready_=false;cdvd_ready_=false;media_mode_=0;
         ee.sif().iop_reset();reboot_ticks_=64;
         return ++last_dma_;
     }else if(cid==0x80000009u){
         if(!rpc_ready_||count!=1||psize<36)return {};
         const U sid=get(cmd.data,32);
         U server=0,buff=0;
-        switch(sid){case 0x80000592u:server=0x2000;buff=0x3000;break;
+        switch(sid){case 0x80000597u:server=0x2400;buff=0x3400;break;case 0x80000593u:server=0x2300;buff=0x3300;break;case 0x80000592u:server=0x2000;buff=0x3000;break;
             case 0x8000059au:server=0x2100;buff=0x3100;break;
             case 0x80000003u:server=0x2200;buff=0x3200;break;
             default:return {};}
@@ -93,7 +93,7 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
         const U fno=get(cmd.data,32),send=get(cmd.data,36),recv=physical(get(cmd.data,40)),n=get(cmd.data,44),rmode=get(cmd.data,48),server=get(cmd.data,52);
         if(!rmode||(n&&!recv)||n>64||!range(recv,n,ee_ram_size)||send!=dsize)return {};
         const Bytes empty;const Bytes& data=count==2?tx[0].data:empty;
-        U buff=server==0x2000?0x3000:server==0x2100?0x3100:server==0x2200?0x3200:0;
+        U buff=server==0x2000?0x3000:server==0x2100?0x3100:server==0x2200?0x3200:server==0x2300?0x3300:server==0x2400?0x3400:0;
         if(!buff||(send&&(count!=2||tx[0].dest!=buff)))return {};
         Bytes result(n);
         if(server==0x2000&&disc_&&fno==0&&send==4&&n>=4){
@@ -101,6 +101,20 @@ std::optional<U> IopServices::submit(EeMemory& ee,U descriptors,U count){
             cdvd_ready_=mode!=5;put(result,0,1);
             // Native service ABI version 0x100 (no extended commands advertised).
             if(n>=12){put(result,4,0x100);put(result,8,0x100);}
+        }else if(server==0x2300&&disc_&&fno==0x22&&send==4&&n>=4){
+            auto mode=get(data,0);if(mode>2)return {};media_mode_=mode;put(result,0,1);
+        }else if(server==0x2400&&disc_&&fno==0&&(send==292||send==300)&&n==4){
+            const U nameoff=send==292?32:36,destoff=nameoff+256;
+            auto end=std::find(data.begin()+nameoff,data.begin()+destoff,0);
+            if(end==data.begin()+destoff||(send==300&&get(data,296)))return {};
+            std::string path(data.begin()+nameoff,end);U dst=physical(get(data,destoff));
+            if(!dst||!range(dst,nameoff,ee_ram_size))return {};
+            std::optional<IsoEntry> file;try{file=disc_->find(path);}catch(const std::exception&){return {};}
+            if(file&&!file->directory){
+                Bytes info(nameoff);put(info,0,file->lba);put(info,4,file->size);
+                std::copy_n(file->name.begin(),std::min<std::size_t>(15,file->name.size()),info.begin()+8);
+                std::copy(file->date.begin(),file->date.end(),info.begin()+24);ee.write(dst,info.data(),info.size());put(result,0,1);
+            }else put(result,0,0);
         }else if(server==0x2100&&disc_&&fno==0&&send==4&&n>=4){put(result,0,cdvd_ready_?2:6);}
         else if(server==0x2200&&send==4&&n>=4&&(fno==1||fno==2)){
             put(result,0,fno==1?allocate(get(data,0)):(release(get(data,0))?0:0xffffffffu));

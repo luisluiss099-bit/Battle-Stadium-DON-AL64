@@ -13,6 +13,7 @@ class IopServices {
     std::shared_ptr<const IsoDisc> disc_;
     U ee_receive_=0, last_dma_=0,reboot_ticks_=0;
     bool rpc_ready_=false,cdvd_ready_=false;
+    U media_mode_=0;
     std::vector<RomEntry> boot_modules_;
     std::map<U,U> allocations_;
     std::vector<std::uint8_t> reply_;

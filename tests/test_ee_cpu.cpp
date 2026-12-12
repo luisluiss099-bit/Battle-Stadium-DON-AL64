@@ -122,5 +122,10 @@ int main(){
     c.gpr[2].lo=0x202;word(m,0x20e0,(18u<<26)|(6u<<21)|(2u<<16)|(28u<<11));
     word(m,0x20e4,(18u<<26)|(2u<<21)|(3u<<16)|(28u<<11));
     check(step(c,m).stop==Stop::none);check(step(c,m).stop==Stop::none&&c.gpr[3].lo==0);
+    c.pc=0x2100;c.delay=false;c.gpr[1]={0x0080ff0102030405ULL,0x1122334455667788ULL};c.gpr[2]={0x0101010101010101ULL,0x0101010101010101ULL};
+    word(m,0x2100,(28u<<26)|(1u<<21)|(2u<<16)|(3u<<11)|(9u<<6)|8u);
+    check(step(c,m).stop==Stop::none&&c.gpr[3].lo==0xff7ffe0001020304ULL&&c.gpr[3].hi==0x1021324354657687ULL);
+    word(m,0x2104,(28u<<26)|(1u<<21)|(2u<<16)|(4u<<11)|(18u<<6)|9u);
+    check(step(c,m).stop==Stop::none&&c.gpr[4].lo==0x0000010100010001ULL&&c.gpr[4].hi==0x0100010001000100ULL);
     std::cout<<"EE CPU checks passed\n";
 }
