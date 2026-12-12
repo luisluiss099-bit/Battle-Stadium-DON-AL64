@@ -177,5 +177,12 @@ int main(){
     c.pc=0x2270;c.fpr[2]=0x7f800000;word(m,0x2270,cop(2,0,3,4));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x5f800000);
     c.fpr[2]=0x7fffffff;c.fpr[1]=0x3f800000;word(m,0x2274,cop(2,1,3,0x28));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x7fffffff);
     word(m,0x2278,cop(0,2,3,0x24));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x7fffffff);
+    // ADDI sign-extension, branch delay execution and no writeback on overflow.
+    c.pc=0x2280;c.delay=false;c.gpr[5]={0x7ffffffe,0x12345678};
+    word(m,0x2280,i(8,5,5,1));word(m,0x2284,i(8,5,5,1));
+    check(step(c,m).stop==Stop::none&&c.gpr[5].lo==0x7fffffff&&c.gpr[5].hi==0x12345678);
+    check(step(c,m).stop==Stop::unsupported&&c.pc==0x2284&&c.gpr[5].lo==0x7fffffff);
+    c.pc=0x2288;c.gpr[5].lo=0;word(m,0x2288,0x10000002);word(m,0x228c,i(8,5,5,0xffff));
+    check(step(c,m).stop==Stop::none&&c.delay);check(step(c,m).stop==Stop::none&&c.pc==0x2294&&c.gpr[5].lo==~0ULL);
     std::cout<<"EE CPU checks passed\n";
 }

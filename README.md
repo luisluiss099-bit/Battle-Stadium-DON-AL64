@@ -166,3 +166,7 @@ Original sprite uses FRAME 0xffffffff000a0000, ZBUF 0x0a000118 and TEST 0x3140a 
 ### VSYNC stack corruption checkpoint
 
 Original-disc trace: SetVSyncFlag last registered stack pointers 0x1f7fdc0/0x1f7fdc8 at iteration 243,430,537. The saved return PC 0x131d34 was written there by original code at iteration 356,970,643; stale VBLANK notification overwrote it with 1 at iteration 361,483,093. Retire the notification on delivery (bounded SDK-compatible one-shot behavior; not full BIOS verification). Regression checks that a later VBLANK cannot overwrite reused memory. Original ISO reaches the 500,000,000 runtime iteration cap at EE PC 0x2d4790, beyond the old PC=1 fault; further IOP heap allocations occur. 83,514 mixed audio frames are silent. All 14 CTest and five Python tests pass locally. No actual gameplay or visible frame verified.
+
+### ADDI and scanout observation
+
+Implemented signed ADDI, preserving upper GPR bits and delay-slot execution; overflow still explicitly stops rather than emulating an exception. Original ISO reaches 519,653,907 runtime iterations at EE syscall 0x77, resident RPC server 109144 function 1, unsupported dmacman:28 (channel 11, address 265024, block size 36, count 1). Local scanout inspection finds both selected 640-pixel-wide display buffers entirely black; 86,893 mixed audio frames remain silent. All 14 CTest and five Python tests pass locally. This is not a playable build.

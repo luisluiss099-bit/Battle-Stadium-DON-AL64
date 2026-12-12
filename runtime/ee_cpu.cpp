@@ -216,6 +216,11 @@ StepResult step(EeCpu& c,EeMemory& m){
         case 5:cond(a!=b);break;
         case 6:if(rt)return stop(Stop::unsupported);cond(a==0||lt(a,0));break;
         case 7:if(rt)return stop(Stop::unsupported);cond(a!=0&&!lt(a,0));break;
+        case 8:{ // ADDI: trapping signed word addition. Overflow exception delivery is not modeled.
+            const U32 x=U32(a),y=U32(sx16(imm)),z=x+y;
+            if((~(x^y)&(x^z))&0x80000000u)return stop(Stop::unsupported);
+            put(rt,sx32(z));break;
+        }
         case 9:put(rt,sx32(U32(a)+U32(sx16(imm))));break;
         case 10:put(rt,lt(a,sx16(imm)));break;
         case 11:put(rt,a<sx16(imm));break;
