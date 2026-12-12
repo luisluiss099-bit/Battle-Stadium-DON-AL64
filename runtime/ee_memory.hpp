@@ -100,6 +100,11 @@ public:
     void write(std::uint32_t addr, const std::uint8_t* src, std::size_t len) {
         addr=physical(addr);
         if(scratch_addr(addr)){check_scratch(addr,len);if(len)std::copy_n(src,len,scratch_.begin()+addr-0x70000000u);return;}
+        // A byte write to VIF1 CHCR changes only its low control byte.
+        if(addr==0x10009000u&&len==1){
+            auto old=dmac_.read(addr);if(old&0x100u)throw std::out_of_range("VIF1 CHCR byte write while active");
+            dmac_.write(addr,(old&~255u)|src[0]);return;
+        }
         if(EeGs::handles(addr)&&len==8&&!(addr&7)){
             std::uint64_t value=0;for(unsigned i=0;i<8;++i)value|=std::uint64_t(src[i])<<(8*i);gs_.write(addr,value);return;
         }

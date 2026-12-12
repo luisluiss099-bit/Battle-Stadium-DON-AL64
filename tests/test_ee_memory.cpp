@@ -62,6 +62,7 @@ int main(){
     write32(0x1000e010,0x200000);require(image.memory.read32(0x1000e010)==0x200000,"DMA mask toggle");
     write32(0x1000e010,0x200000);require(image.memory.read32(0x1000e010)==0,"DMA mask toggle back");
     write32(0x10009000,0x12340045);require(image.memory.read8(0x10009000)==0x45&&image.memory.read8(0x10009001)==0&&image.memory.read8(0x10009002)==0x34&&image.memory.read8(0x10009003)==0x12,"DMAC byte lanes");
+    {std::uint8_t low=0x40;image.memory.write(0x10009000,&low,1);require(image.memory.read32(0x10009000)==0x12340040,"VIF1 byte write preserves other lanes");}
     rejected([&]{write32(0x10009000,0x101);});image.memory.dmac().arm_sif0();require(image.memory.read32(0x1000c000)==0x184,"SIF receive armed");
     require(image.memory.sif().get(4)==0,"IOP not ready at reset");
     image.memory.sif().iop_publish(0x2000,0x10000);require(image.memory.read32(0x1000f210)==0x2000&&image.memory.read32(0x1000f230)==0x10000,"IOP published mailboxes");
