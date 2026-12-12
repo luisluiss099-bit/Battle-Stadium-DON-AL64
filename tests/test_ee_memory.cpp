@@ -103,6 +103,18 @@ int main(){
     require(!bits.write(0x10002000,0x40000004)&&!bits.read(0x10002000),"FDEC waits");
     require(bits.push(bv,16)&&bits.read(0x10002000)==0x10203040&&bits.read(0x10002020)==0x104,"FDEC bit offset");
     require(bits.write(0x10002000,0x40000000)&&bits.read(0x10002000)==0x10203040,"FDEC non-consuming peek");
+    // MBA increment 2 (011), increment 1 (1), then motion -1 (011).
+    EeIpu vlc;std::uint8_t vl[16]={0x76};
+    require(!vlc.write(0x10002000,0x30000000)&&vlc.push(vl,16),"VDEC waits for input");
+    require(vlc.read(0x10002000)==0x30002&&vlc.read(0x10002020)==0x103,"MBA 2");
+    require(vlc.write(0x10002000,0x30000000)&&vlc.read(0x10002000)==0x10001,"MBA 1");
+    require(vlc.write(0x10002000,0x38000000)&&vlc.read(0x10002000)==0x3ffff,"motion -1");
+    require(vlc.write(0x10002000,0x30000000)&&vlc.read(0x10002000)==0&&(vlc.read(0x10002010)&0x4000),"invalid prefix");
+    require(vlc.write(0x10002000,0)&&!(vlc.read(0x10002010)&0x4000),"clear error on command");
+    // I-picture type (01) and dual prime negative (11).
+    std::uint8_t vi[16]={0x70};vlc.push(vi,16);vlc.write(0x10002010,0x01000000);
+    require(vlc.write(0x10002000,0x34000000)&&vlc.read(0x10002000)==0x20011,"quantized intra macroblock");
+    require(vlc.write(0x10002000,0x3c000000)&&vlc.read(0x10002000)==0x2ffff,"dual prime negative");
     // A resumed REF tag drains a real RAM payload only while FIFO has room.
     for(unsigned j=0;j<10;++j)image.memory.write(0x6000+j*16,bv,16);
     write32(0x6100,0x70000000);write32(0x6104,0);

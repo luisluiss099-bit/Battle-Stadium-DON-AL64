@@ -220,3 +220,7 @@ The original disc passes the repeated SPR DMA chain and stops at EE SleepThread 
 ### IPU input DMA and bit reservoir
 
 Implemented channel 4 normal/source-chain/resumed REF transfers, bounded input FIFO backpressure, D_ENABLER pause and resume, bit-offset FDEC lookahead, and bit-aligned SETIQ/SETVQ. Synthetic regression verifies an actual pending two-quadword remainder, resumption after bit consumption, and completion IRQ. All 15 CTest suites and five Python tests passed locally. The previous original-disc checkpoint was CHCR 0x30000105 at EE PC 0x35c4bc, iteration 3,987,443,989. Original-disc continuation after this change is not yet verified; macroblock decoding and output DMA remain unimplemented. Hardware reference: https://psi-rockin.github.io/ps2tek/ .
+
+### MPEG VLC commands
+
+The original ISO passed the prior channel 4 CHCR write and reached VDEC 0x30000000 at EE PC 0x106374, iteration 3,987,454,742. Implemented MPEG H.262 macroblock address increment, I/P/B types, signed motion code and dual-prime VLC commands, including encoded bit lengths, input starvation and invalid prefix indication. All 15 CTest and five Python checks passed locally. Original-disc continuation and BDEC/IDEC/CSC output are not yet verified. Reference: ITU-T H.262 Annex B and PS2tek register documentation. No third-party code or game assets imported.
