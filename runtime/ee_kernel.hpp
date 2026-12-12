@@ -12,6 +12,7 @@ struct EeThread {
     EeCpu context{};
     std::uint32_t waiting_sema=0,initial_priority=0,wakeup_count=0;
     std::uint64_t ticket=0;
+    bool suspended=false;
 };
 struct EeKernel {
     explicit EeKernel(std::uint32_t image_end,const std::vector<RamRange>& bss={},const std::vector<RamRange>& load={}):image_end(image_end),writable_bss(bss),writable_load(load){}
@@ -30,11 +31,16 @@ struct EeKernel {
     std::array<std::uint8_t,4> osd_extended{{0,0,2,0}};
     static constexpr std::uint32_t syscall_table=0x00070000u;
     std::array<std::uint32_t,512> syscall_handlers{};
-    struct IrqHandler {std::uint32_t pc=0,arg=0;};
-    std::array<IrqHandler,15> irq_handlers{};
-    std::array<IrqHandler,10> dma_handlers{};
+    struct IrqHandler {std::uint32_t pc=0,arg=0,id=0;};
+    using IrqChain=std::vector<IrqHandler>;
+    std::array<IrqChain,15> irq_handlers{};
+    std::array<IrqChain,10> dma_handlers{};
+    std::uint32_t next_irq_id=32,irq_cause=0;
+    std::size_t irq_index=0;
+    bool irq_dma=false;
     std::optional<IopServices> iop;
     std::string debug_log;
+    bool idle=false;
     bool irq_active=false;
     EeCpu irq_saved{};
     bool custom_active=false;

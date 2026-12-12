@@ -108,10 +108,10 @@ int main(){
     c.gpr[6].lo=0;check(call(0x6f,0x3010,4)==KernelResult::handled&&m.read32(0x3010)==0x00020000);
     c.gpr[6].lo=3;check(call(0x6f,0x3010,2)==KernelResult::invalid);
     check(call(0x78)==KernelResult::handled&&m.read32(0x1000c000)==0x184);
-    c.gpr[6].lo=0;check(call(0x12,5,0x1800)==KernelResult::handled&&explicit_k.dma_handlers[5].pc==0x1800);
+    c.gpr[6].lo=0;check(call(0x12,5,0x1800)==KernelResult::handled&&explicit_k.dma_handlers[5].front().pc==0x1800);
     check(call(0x16,5)==KernelResult::handled&&m.read32(0x1000e010)==0x200000);
     check(call(0x17,5)==KernelResult::handled&&m.read32(0x1000e010)==0);
-    check(call(0x13,5,6)==KernelResult::handled&&explicit_k.dma_handlers[5].pc==0);
+    check(call(0x13,5,6)==KernelResult::handled&&explicit_k.dma_handlers[5].empty());
     check(call(0x79,0x80000001,0x6000)==KernelResult::handled);
     check(call(0x7a,0x80000001)==KernelResult::handled&&c.gpr[2].lo==0x6000);
     check(call(0x7a,4)==KernelResult::handled&&c.gpr[2].lo==0);

@@ -45,6 +45,10 @@ int main(int argc,char**argv){
                 return 1;
             }
         }
-        std::cout<<"step budget reached: "<<count<<" pc=0x"<<std::hex<<cpu.pc<<"\n";
+        std::cout<<"step budget reached: "<<count<<" pc=0x"<<std::hex<<cpu.pc<<" idle="<<kernel.idle<<" irq="<<kernel.irq_active<<" cop0="<<cpu.cop0_status<<"\n";
+        for(auto& t:kernel.threads)if(t.used)std::cout<<"thread "<<(&t-kernel.threads.data())<<" state "<<int(t.state)<<" suspended "<<t.suspended<<" priority "<<t.priority<<" pc "<<t.context.pc<<" sem "<<t.waiting_sema<<"\n";
+        for(unsigned i=0;i<4;++i){auto base=0x10000000+0x800*i;std::cout<<"timer "<<i<<" count "<<image.memory.read32(base)<<" mode "<<image.memory.read32(base+0x10)<<" cmp "<<image.memory.read32(base+0x20)<<"\n";}
+        std::cout<<"intc "<<image.memory.read32(0x1000f000)<<" mask "<<image.memory.read32(0x1000f010)<<"\n";
+        std::cout<<"debug="<<kernel.debug_log<<"\n";
     }catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 2;}
 }

@@ -114,3 +114,7 @@ The duplicate Sound_Device_Library startup now returns its genuine nonresident r
 ## Initial triangle rasterization checkpoint
 
 Adds bounded untextured GS triangle lists (flat and Gouraud), approximate fixed-point coverage and interpolated Z, plus packed PRIM/RGBA/XYZ2 decoding. Regression fixtures cover winding, clipping by triangle edges, interpolation and packet rollback. Not exact GS DDA; textures, blending, strips/fans, VU microprograms, ADC, Android display and original-disc validation remain incomplete. No playable build. Reference: https://psi-rockin.github.io/ps2tek/index.html .
+
+## Original-disc scheduler and interrupt checkpoint
+
+Local original ISO probe confirms CreateThread initialized static stack fix. Added bounded non-current thread suspension/resumption, old-priority return, interrupt-driven idle semaphore wait, and ordered INTC/DMAC handler chains. The SDK alarm callback resumes the main thread; second VBLANK registration passes. Probe reached 35,647,054 runtime iterations (including idle clock ticks), then resident IOP RPC function 0x40c stopped at IOP PC 0x29bf0 reading DMA register 0x1f8010c8. 14 CTest suites and 5 Python tests passed locally. No actual gameplay, self-suspension quirk and full interrupt ABI remain incomplete. Reference: https://psi-rockin.github.io/ps2tek/ . Original disc remains local.
