@@ -47,6 +47,7 @@ LoadedElf load_elf(const std::vector<std::uint8_t>& b) {
     LoadedElf image{EeMemory{},entry,segments.size()};
     for (const auto& s:segments) {
         image.image_end=std::max(image.image_end,s.addr+s.memsz);
+        if(s.flags&2)image.writable_load.push_back({s.addr,s.addr+s.memsz});
         if((s.flags&2)&&s.filesz<s.memsz)image.writable_bss.push_back({s.addr+s.filesz,s.addr+s.memsz});
         image.memory.write(s.addr,b.data()+s.off,s.filesz);
         image.memory.zero(s.addr+s.filesz,s.memsz-s.filesz);

@@ -127,6 +127,7 @@ struct LoadedElf {
     std::size_t segments;
     std::uint32_t image_end=0;
     std::vector<RamRange> writable_bss{};
+    std::vector<RamRange> writable_load{}; // entire PF_W PT_LOAD, including file-backed data
 };
 LoadedElf load_elf(const std::vector<std::uint8_t>& file);
 }

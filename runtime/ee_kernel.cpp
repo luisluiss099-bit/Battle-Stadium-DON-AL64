@@ -233,13 +233,16 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         if(!k.thread_ready)return KernelResult::invalid;
         if(!a||(a&3)||!in_ram(a,36))return KernelResult::invalid;
         const U32 entry=m.read32(a+4),stack=m.read32(a+8),size=m.read32(a+12),
-                  gp=m.read32(a+16),priority=m.read32(a+20),attr=m.read32(a+28);
-        if(attr)return KernelResult::unsupported;
+                  gp=m.read32(a+16),priority=m.read32(a+20);
+        // EE ThreadParam attr/option are not used by the BIOS kernel (PS2tek).
         if(!entry||(entry&3)||!in_ram(entry,4)||!size||(stack&15)||(size&15)||
            !in_ram(stack,size)||!in_ram(gp,1)||priority>127)
             return KernelResult::invalid;
         bool stack_allowed=stack>=k.image_end;
         for(const auto& region:k.writable_bss)
+            if(stack>=region.begin&&U64(stack)+size<=region.end)stack_allowed=true;
+        // A static stack can also live in initialized writable ELF data.
+        for(const auto& region:k.writable_load)
             if(stack>=region.begin&&U64(stack)+size<=region.end)stack_allowed=true;
         if(!stack_allowed)return KernelResult::invalid;
         if(U64(stack)<k.stack_pointer&&U64(stack)+size>k.stack_low)return KernelResult::invalid;

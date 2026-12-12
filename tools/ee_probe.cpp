@@ -13,7 +13,7 @@ int main(int argc,char**argv){
         std::ifstream f(argv[1],std::ios::binary);if(!f)throw std::runtime_error("cannot open ELF");
         auto read=[&](std::uint64_t off,std::uint8_t* dst,std::size_t n){f.clear();f.seekg(off);if(!f.read(reinterpret_cast<char*>(dst),n))throw std::runtime_error("Short read");};
         auto image=al64::load_elf(al64::read_game_elf(read));al64::EeCpu cpu;cpu.pc=image.entry;
-        al64::EeKernel kernel(image.image_end,image.writable_bss);
+        al64::EeKernel kernel(image.image_end,image.writable_bss,image.writable_load);
         std::uint8_t magic[4];read(0,magic,4);std::shared_ptr<const al64::IsoDisc> disc;
         if(!(magic[0]==0x7f&&magic[1]=='E'&&magic[2]=='L'&&magic[3]=='F'))disc=std::make_shared<al64::IsoDisc>(read);
         kernel.iop.emplace(disc);kernel.iop->start(image.memory);

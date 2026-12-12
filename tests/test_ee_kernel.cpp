@@ -83,7 +83,7 @@ int main(){
     for(unsigned i=0;i<4;++i)check(kernel_step(explicit_k,c,m).stop==Stop::none);
     check(c.pc==prev+4&&c.gpr[2].lo==7);
     check(call(0x64,0)==KernelResult::handled&&call(0x64,2)==KernelResult::handled);
-    EeKernel bss_kernel(0x9000,{{0x7000,0x9000}});EeCpu q;q.pc=0x1500;
+    EeKernel bss_kernel(0x9000,{{0x7000,0x9000}},{{0x6900,0x9000}});EeCpu q;q.pc=0x1500;
     word(m,0x1500,12);q.gpr[3].lo=0x3c;q.gpr[4].lo=0x4000;q.gpr[5].lo=0x18000;
     q.gpr[6].lo=0x1000;q.gpr[8].lo=0x1100;
     check(handle_syscall(bss_kernel,q,m)==KernelResult::handled);
@@ -92,6 +92,16 @@ int main(){
     check(handle_syscall(bss_kernel,q,m)==KernelResult::handled&&bss_kernel.threads[q.gpr[2].lo].priority==0);
     word(m,0x2208,0x6800);word(m,q.pc,12);q.gpr[3].lo=0x20;q.gpr[4].lo=0x2200;
     check(handle_syscall(bss_kernel,q,m)==KernelResult::invalid);
+    // Nonzero EE attr/option do not alter scheduling; initialized static stack.
+    word(m,0x2208,0x6900);word(m,0x221c,0x20);word(m,0x2220,0x1234);
+    word(m,q.pc,12);q.gpr[3].lo=0x20;q.gpr[4].lo=0x2200;
+    check(handle_syscall(bss_kernel,q,m)==KernelResult::handled);
+    const auto static_thread=std::uint32_t(q.gpr[2].lo);
+    check(bss_kernel.threads[static_thread].stack==0x6900&&bss_kernel.threads[static_thread].size==0x400);
+    word(m,q.pc,12);q.gpr[3].lo=0x20;q.gpr[4].lo=0x2200;
+    check(handle_syscall(bss_kernel,q,m)==KernelResult::invalid); // live stack overlap
+    word(m,0x2208,0x6800);
+    check(handle_syscall(bss_kernel,q,m)==KernelResult::invalid); // crosses writable segment boundary
     check(call(0x4b,0x3000)==KernelResult::handled&&m.read32(0x3000)==((540u<<21)|(2u<<13)));
     word(m,0x3000,0x12345678);check(call(0x4a,0x3000)==KernelResult::handled);
     check(call(0x4b,0x3004)==KernelResult::handled&&m.read32(0x3004)==0x12345678);

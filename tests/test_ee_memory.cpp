@@ -48,6 +48,8 @@ int main(){
     require(image.memory.read32(0x10001800)==0,"Timer 3 count reset");
     auto writable=fixture();put(writable,76,7);auto wi=load_elf(writable);
     require(wi.writable_bss.size()==1&&wi.writable_bss[0].begin==0x1004&&wi.writable_bss[0].end==0x1010,"writable BSS range");
+    require(image.writable_load.empty(),"read-only PT_LOAD excluded");
+    require(wi.writable_load.size()==1&&wi.writable_load[0].begin==0x1000&&wi.writable_load[0].end==0x1010,"writable PT_LOAD includes initialized data and BSS");
     auto write32=[&](std::uint32_t a,std::uint32_t v){std::uint8_t b[]={std::uint8_t(v),std::uint8_t(v>>8),std::uint8_t(v>>16),std::uint8_t(v>>24)};image.memory.write(a,b,4);};
     write32(0x10003820,7);write32(0x10003810,1);require(image.memory.read32(0x10003820)==0,"VIF reset");
     write32(0x10003c10,2);require(image.memory.read32(0x10003c00)==512,"VIF force break");write32(0x10003c10,8);
