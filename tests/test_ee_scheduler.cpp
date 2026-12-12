@@ -21,6 +21,10 @@ int main(){
     c.gpr[16]={0x123456789ULL,0x9988};c.fpr[7]=0x3f800000;
     check(call(0x22,worker,0x55)==KernelResult::handled&&k.current==1);
     check(k.threads[worker].state==ThreadState::ready);
+    check(call(0x30,worker,0x2200)==KernelResult::handled);
+    check(m.read32(0x2200)==2&&m.read32(0x2204)==0x1800&&m.read32(0x2208)==0x12000);
+    check(m.read32(0x2214)==32&&m.read32(0x2218)==32);
+    check(call(0x30,worker,0x1fffffc)==KernelResult::invalid);
     check(call(0x21,worker)==KernelResult::invalid);
     U resume=c.pc+4;
     check(call(0x44,sem)==KernelResult::handled&&k.current==worker&&c.pc==0x1800);
@@ -38,6 +42,16 @@ int main(){
     word(m,0x2114,16);
     check(call(0x20,0x2100)==KernelResult::handled);worker=U(c.gpr[2].lo);
     check(call(0x22,worker)==KernelResult::handled&&k.current==worker);
+    check(call(0x23)==KernelResult::handled&&k.current==1);
+    check(call(0x21,worker)==KernelResult::handled);
+    word(m,0x2114,32);
+    check(call(0x20,0x2100)==KernelResult::handled);worker=U(c.gpr[2].lo);
+    check(call(0x22,worker)==KernelResult::handled&&k.current==1);
+    check(call(0x33,1)==KernelResult::handled&&k.threads[1].wakeup_count==1);
+    check(call(0x32)==KernelResult::handled&&k.current==1&&k.threads[1].wakeup_count==0);
+    check(call(0x32)==KernelResult::handled&&k.current==worker);
+    check(call(0x30,1,0x2200)==KernelResult::handled&&m.read32(0x2200)==4&&m.read32(0x2224)==1);
+    check(call(0x33,1)==KernelResult::handled&&k.threads[1].state==ThreadState::ready);
     check(call(0x23)==KernelResult::handled&&k.current==1);
     check(call(0x21,worker)==KernelResult::handled);
     std::cout<<"Scheduler checks passed\n";

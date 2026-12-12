@@ -55,6 +55,7 @@ const char* syscall_name(std::uint32_t id){
     case 0x10:return "AddIntcHandler";case 0x11:return "RemoveIntcHandler";case 0x14:return "EnableIntc";case 0x15:return "DisableIntc";
     case 0x20:return "CreateThread";case 0x21:return "DeleteThread";case 0x22:return "StartThread";
     case 0x23:return "ExitThread";case 0x2b:return "RotateThreadReadyQueue";case 0x29:return "ChangeThreadPriority";case 0x2f:return "GetThreadId";
+    case 0x30:return "ReferThreadStatus";case 0x32:return "SleepThread";case 0x33:return "WakeupThread";case 0x35:return "CancelWakeupThread";case 0x3e:return "EndOfHeap";
     case 0x3c:return "SetupThread";case 0x3d:return "SetupHeap";
     case 0x40:return "CreateSema";case 0x41:return "DeleteSema";case 0x42:return "SignalSema";
     case 0x44:return "WaitSema";case 0x45:return "PollSema";
@@ -134,7 +135,7 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         if(e&&(e>=k.image_end||m.read32(e)!=0))return KernelResult::unsupported;
         k.stack_pointer=U32(top);k.stack_low=U32(top-d);
         k.gp=a;k.args=e;k.root=f;k.thread_ready=true;result=k.stack_pointer;
-        auto& main=k.threads[1];main.used=true;main.priority=k.main_priority;main.state=ThreadState::running;
+        auto& main=k.threads[1];main.used=true;main.priority=main.initial_priority=k.main_priority;main.state=ThreadState::running;main.stack=k.stack_low;main.size=d;main.gp=a;
         break;
     }
     case 0x3d:{
@@ -149,6 +150,36 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
     case 0x2f:
         if(!k.thread_ready)return KernelResult::invalid;
         result=k.current;break;
+    case 0x30:{
+        const U32 tid=a?a:k.current;
+        if(!k.thread_ready||tid>=k.threads.size()||!k.threads[tid].used||!b||(b&3)||!in_ram(b,48))return KernelResult::invalid;
+        const auto& t=k.threads[tid];
+        const U32 state=t.state==ThreadState::running?1:t.state==ThreadState::ready?2:t.state==ThreadState::waiting?4:16;
+        const U32 wait=t.state==ThreadState::waiting?(t.waiting_sema?2:1):0;
+        const U32 words[]={state,t.entry,t.stack,t.size,t.gp,t.initial_priority,t.priority,0,0,wait,t.waiting_sema,t.wakeup_count};
+        for(unsigned i=0;i<12;++i)write_word(m,b+i*4,words[i]);
+        result=tid;break;
+    }
+    case 0x32:{
+        if(!k.thread_ready)return KernelResult::invalid;
+        auto& cur=k.threads[k.current];
+        if(cur.wakeup_count){--cur.wakeup_count;result=0;break;}
+        const U32 next=pick_ready(k);
+        if(!next)return KernelResult::would_block;
+        complete(c,0);cur.context=c;cur.state=ThreadState::waiting;cur.waiting_sema=0;cur.ticket=k.next_ticket++;
+        dispatch(k,c,next);return KernelResult::handled;
+    }
+    case 0x33:case 0x35:{
+        if(!a||a>=k.threads.size()||!k.threads[a].used||k.threads[a].state==ThreadState::dormant)return KernelResult::invalid;
+        auto& th=k.threads[a];
+        if(id==0x35){result=th.wakeup_count;th.wakeup_count=0;break;}
+        if(th.state==ThreadState::waiting&&!th.waiting_sema)ready(k,th);
+        else{if(th.wakeup_count==0x7fffffffu)return KernelResult::invalid;++th.wakeup_count;}
+        result=a;break;
+    }
+    case 0x3e:
+        if(!k.heap_ready)return KernelResult::invalid;
+        result=k.heap_end;break;
     case 0x29:
         if(!k.thread_ready||b>127)return KernelResult::invalid;
         {const U32 tid=a?a:k.current;
@@ -176,7 +207,7 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
             if(th.used&&U64(stack)<U64(th.stack)+th.size&&U64(th.stack)<U64(stack)+size)
                 return KernelResult::invalid;
         for(U32 i=2;i<k.threads.size();++i)if(!k.threads[i].used){
-            k.threads[i]={true,entry,stack,size,gp,priority};result=i;break;
+            k.threads[i]={true,entry,stack,size,gp,priority};k.threads[i].initial_priority=priority;result=i;break;
         }
         if(!result)return KernelResult::unsupported;
         break;
@@ -189,7 +220,7 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
             return KernelResult::invalid;
         auto& th=k.threads[a];
         if(th.size<32)return KernelResult::unsupported;
-        th.context={};th.context.pc=th.entry;
+        th.context={};th.wakeup_count=0;th.waiting_sema=0;th.context.pc=th.entry;
         th.context.gpr[4].lo=b;th.context.gpr[28].lo=th.gp;
         th.context.gpr[29].lo=th.stack+th.size-16;
         th.context.gpr[31].lo=0xffffffffu;
@@ -199,7 +230,7 @@ KernelResult handle_syscall(EeKernel& k,EeCpu& c,EeMemory& m){
         if(!k.thread_ready||k.current==1)return KernelResult::unsupported;
         const U32 next=pick_ready(k);
         if(!next)return KernelResult::would_block;
-        auto& cur=k.threads[k.current];cur.context={};cur.state=ThreadState::dormant;cur.waiting_sema=0;
+        auto& cur=k.threads[k.current];cur.context={};cur.state=ThreadState::dormant;cur.waiting_sema=0;cur.wakeup_count=0;
         dispatch(k,c,next);return KernelResult::handled;
     }
     case 0x40:{

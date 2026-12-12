@@ -9,7 +9,7 @@ struct EeThread {
     std::uint32_t entry=0, stack=0, size=0, gp=0, priority=0;
     ThreadState state=ThreadState::dormant;
     EeCpu context{};
-    std::uint32_t waiting_sema=0;
+    std::uint32_t waiting_sema=0,initial_priority=0,wakeup_count=0;
     std::uint64_t ticket=0;
 };
 struct EeKernel {

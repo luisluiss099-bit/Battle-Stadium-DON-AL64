@@ -62,3 +62,7 @@ EE timers count one modeled bus clock per two reference instructions, clock divi
 ## v0.0.15
 
 Static stacks wholly inside writable BSS now accepted; all thread and main stack overlaps still rejected. Priority 0 accepted in the diagnostic scheduler for SDK internal startup threads. DSLLV/DSRLV/DSRAV and synthetic tests. ABI reference: https://ps2dev.github.io/ps2sdk/kernel_8h.html .
+
+## v0.0.16
+
+Thread status ABI, sleep/wakeup accounting and heap boundary query. Status writes are bounded to RAM and preserve initial/current priority separately. Reference: https://ps2dev.github.io/ps2sdk/kernel_8h.html and syscallnr.h. No interrupt-safe variants or full idle scheduling.
