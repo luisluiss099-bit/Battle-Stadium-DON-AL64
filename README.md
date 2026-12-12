@@ -1,1 +1,24 @@
-# Battle-Stadium-DON-AL64
+# Battle Stadium D.O.N AL64 — v0.0.2
+
+Independent Android Legacy static recompilation prototype targeting Android ARM64. Not a playable port or APK. No code from another Battle Stadium D.O.N port is included. Users must provide their own original PS2 game files locally. Do not commit the disc image, original executable, assets, generated game code or compiled game code.
+
+Reference disc: SLPS-25675, SYSTEM.CNF version 1.02, NTSC.
+
+## Local development
+
+    python3 -m unittest discover -s tests -v
+    python3 tools/recompile.py /path/to/SLPS_256.75 entry.cpp
+    clang++ --target=aarch64-linux-android24 -O2 -ffreestanding -fno-exceptions -fno-rtti -c entry.cpp -o entry-arm64.o
+    readelf -h entry-arm64.o
+
+The generator reads the ELF entry segment and translates a narrow straight-line subset of R5900 instructions (PADDUW, MTHI/MTLO, MTHI1/MTLO1, NOP). It stops at unsupported instructions. Generated C++ and object files remain local. On the submitted original executable, the earlier prototype translated 33 instructions; the first unsupported instruction is at 0x0010008c. AArch64 object generation does not establish Android execution or full CPU correctness.
+
+## Next
+
+Expand instruction semantics and tests; implement branch delay slots, memory, syscalls and PS2 subsystem interfaces. Integrate Android NDK before graphics, audio and input.
+
+Technical reference: https://israpps.github.io/ps2tek/ (instruction descriptions only).
+
+Unofficial independent project, not affiliated with original rights holders. Distribution rights for generated outputs must be assessed separately. Project source license to be determined by the owner.
+
+Thanks to Muse for helping Luis connect GitHub.
