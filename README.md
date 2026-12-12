@@ -186,3 +186,7 @@ Implemented GIF source chain DMA, deferred PATH3 masked packet delivery, bounded
 ### Initial textured triangles and pixel tests
 
 Nearest-neighbor direct-color texture sampling supports UV and perspective STQ coordinates, TEXA and initial TFX/CLAMP behavior. Added alpha comparison and AFAIL selective color/depth writes, destination alpha and disabled depth-test handling. All 14 local CTest suites and five Python tests pass, including a 2x2 synthetic texture and selective alpha failure writes. Indexed textures, filtering, exact GS coverage, original visible frame and Android gameplay remain unverified. No external source or game assets added.
+
+### Initial PSMT4 palette sampling
+
+Original disc at iteration 523,843,544 requested TEX0 0x20057b859540abc0 (PSMT4, 32x64, CSM1 RGBA32 CLUT, CSA 0, CLD 1). Added independent nibble-address computation from GS hardware layout, packed 4-bit uploads, and the bounded matching 16-entry palette lookup. All 14 CTest suites and 5 Python tests pass locally. Other CLUT formats and cache semantics, indexed 8-bit, and original scanout are not yet verified. No third-party source files or game data included. Layout reference: https://gist.github.com/tellowkrinkle/bd6c6e1735cf5e03110ec57ddeea43a9 .

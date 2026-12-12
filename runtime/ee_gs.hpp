@@ -48,12 +48,21 @@ class EeGs {
         if(z16(fmt)){U a=half_address(base*32,bw,x,y,fmt,true),shift=(a&1)*16;auto& dst=vram_[a/2];dst=(dst&~(65535u<<shift))|((depth&65535)<<shift);}
         else{auto& dst=vram_[pixel_address(base,bw,x,y,true)];U mask=depth_mask(fmt);dst=(dst&~mask)|(depth&mask);}
     }
+    // PSMT4: 128x128 pages, 32x16 blocks; nibble address within each block.
+    static U nibble_address(U base,U bw,U x,U y){
+        U bx=(x>>5)&3,by=(y>>4)&7;
+        U block=((bx&1)<<1)|((bx&2)<<2)|(by&1)|((by&2)<<1)|((by&4)<<2);
+        U col=((y&12)<<5)|((x&1)<<3)|((x&2)<<4)|((((x>>2)^(y>>1)^(y>>2))&1)<<6)|((x&24)>>2)|((y&1)<<4)|((y>>1)&1);
+        return (base*512+((y>>7)*std::max(1u,bw/2)+(x>>7))*16384+block*512+col)&0x7fffff;
+    }
     U read_texel(U base,U bw,U fmt,U x,U y)const{
+        if(fmt==20){U a=nibble_address(base,bw,x,y);return (vram_[a/8]>>((a&7)*4))&15;}
         if(fmt==0||fmt==1)return vram_[(base*64+pixel_address(0,bw,x,y,false))&0xfffff]&(fmt==1?0xffffffu:0xffffffffu);
         if(z16(fmt)){U a=half_address(base,bw,x,y,fmt,false);return (vram_[a/2]>>((a&1)*16))&65535;}
         throw std::out_of_range("unsupported GS texel format "+std::to_string(fmt));
     }
     void write_texel(U base,U bw,U fmt,U x,U y,U value){
+        if(fmt==20){U a=nibble_address(base,bw,x,y),shift=(a&7)*4;auto& dst=vram_[a/8];dst=(dst&~(15u<<shift))|((value&15)<<shift);return;}
         if(fmt==0||fmt==1){auto& dst=vram_[(base*64+pixel_address(0,bw,x,y,false))&0xfffff];U mask=fmt==1?0xffffffu:0xffffffffu;dst=(dst&~mask)|(value&mask);return;}
         if(z16(fmt)){U a=half_address(base,bw,x,y,fmt,false),shift=(a&1)*16;auto& dst=vram_[a/2];dst=(dst&~(65535u<<shift))|((value&65535)<<shift);return;}
         throw std::out_of_range("unsupported GS texture transfer format "+std::to_string(fmt));
@@ -63,11 +72,13 @@ class EeGs {
         if(value!=0||transfer_.active)throw std::out_of_range("unsupported GS transfer direction/state");
         Q b=regs_[0x50],p=regs_[0x51],r=regs_[0x52];Transfer t;
         t.base=(b>>32)&0x3fff;t.bw=(b>>48)&63;t.fmt=(b>>56)&63;t.x=(p>>32)&2047;t.y=(p>>48)&2047;t.w=r&4095;t.h=(r>>32)&4095;
-        if(!t.bw||!t.w||!t.h||t.w*t.h>4194304||(t.fmt!=0&&t.fmt!=1&&!z16(t.fmt)))throw std::out_of_range("unsupported GS upload format/bounds fmt="+std::to_string(t.fmt)+" w="+std::to_string(t.w)+" h="+std::to_string(t.h));
+        if(!t.bw||!t.w||!t.h||t.w*t.h>4194304||(t.fmt!=0&&t.fmt!=1&&!z16(t.fmt)&&t.fmt!=20))throw std::out_of_range("unsupported GS upload format/bounds fmt="+std::to_string(t.fmt)+" w="+std::to_string(t.w)+" h="+std::to_string(t.h));
         t.active=true;transfer_=t;
     }
     void image_data(const std::uint8_t* p,std::size_t n){
         auto& t=transfer_;if(!t.active)throw std::out_of_range("GS IMAGE without active upload");
+        if(t.fmt==20){for(std::size_t i=0;i<n;++i){if(!t.active){if(n-i>=16)throw std::out_of_range("excess GS indexed image data");break;}
+            for(unsigned k=0;k<2&&t.active;++k){write_texel(t.base,t.bw,t.fmt,(t.x+t.index%t.w)&2047,(t.y+t.index/t.w)&2047,(p[i]>>(4*k))&15);if(++t.index==t.w*t.h)t.active=false;}}return;}
         const U bytes=t.fmt==0?4:t.fmt==1?3:2;
         for(std::size_t i=0;i<n;++i){
             if(!t.active){if(n-i>=16)throw std::out_of_range("excess GS image data");break;}
@@ -123,11 +134,14 @@ class EeGs {
     static double float_value(U bits){float f;std::memcpy(&f,&bits,4);return std::isfinite(f)?double(f):0.0;}
     U sample_texture(U ctx,Q prim,U color,double s,double t,double q)const{
         Q tex=regs_[6+ctx],cl=regs_[8+ctx];U base=tex&0x3fff,bw=(tex>>14)&63,fmt=(tex>>20)&63,tw=(tex>>26)&15,th=(tex>>30)&15;
-        if(!bw||tw>10||th>10||(fmt>1&&!z16(fmt)))throw std::out_of_range("unsupported GS sample format TEX0="+std::to_string(tex));
+        if(!bw||tw>10||th>10||(fmt>1&&!z16(fmt)&&fmt!=20))throw std::out_of_range("unsupported GS sample format TEX0="+std::to_string(tex));
         if(!(prim&0x100)){if(q==0)throw std::out_of_range("GS texture Q zero");s=s/q*(1u<<tw);t=t/q*(1u<<th);}
         auto coordinate=[](double v,U size,U mode,U lo,U hi){int i=int(std::floor(std::clamp(v,-1048576.0,1048576.0)));switch(mode){case 0:return U(i)&(size-1);case 1:return U(std::clamp(i,0,int(size)-1));case 2:return U(std::max(int(lo),std::min(int(hi),i)));default:return (U(i)&lo)|hi;}};
         U x=coordinate(s,1u<<tw,cl&3,(cl>>4)&1023,(cl>>14)&1023),y=coordinate(t,1u<<th,(cl>>2)&3,(cl>>24)&1023,(cl>>34)&1023);
         U c=read_texel(base,bw,fmt,x,y);Q ta=regs_[0x3b];
+        // Initial CSM1 16-entry RGBA32 palette, sampled directly from VRAM.
+        // Other palette formats, offsets and CLD cache semantics are not implemented.
+        if(fmt==20){if(((tex>>51)&0x3ff)!=0||((tex>>61)&7)!=1)throw std::out_of_range("unsupported GS PSMT4 CLUT configuration");c=read_texel((tex>>37)&0x3fff,1,0,c&7,c>>3);fmt=0;}
         if(fmt==1)c|=U((ta&0x8000)&&!c?0:ta&255)<<24;
         if(z16(fmt)){U r=c&31,g=(c>>5)&31,b=(c>>10)&31,a=(c&0x8000)?(ta>>32)&255:((ta&0x8000)&&!(c&0x7fff)?0:ta&255);c=(r<<3)|(g<<11)|(b<<19)|(a<<24);}
         U tfx=(tex>>35)&3;bool tcc=(tex>>34)&1;U out=0;
