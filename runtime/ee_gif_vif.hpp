@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include "ee_gs.hpp"
 namespace al64 {
 // VIF configuration command stream and idle GIF state. Vector microprogram
 // execution, geometry transfer and rasterization are not yet implemented.
@@ -29,11 +30,16 @@ public:
         switch(offset(a)){case 0:return v.status;case 0x20:return v.error;case 0x30:return v.mark;case 0x40:return v.cycle;case 0x50:return v.mode;case 0x60:return 0;case 0x70:return v.mask;case 0x80:return v.code;case 0x90:return v.itops;case 0xa0:return v.base;case 0xb0:return v.ofst;case 0xc0:return v.tops;default:throw std::out_of_range("write-only VIF reset");}
     }
     void fifo(std::uint32_t address,const std::uint8_t* src,std::size_t n){
-        if((address!=0x10004000u&&address!=0x10005000u)||n!=16)throw std::out_of_range("unsupported VIF FIFO width");
+        if(n!=16)throw std::out_of_range("unsupported VIF FIFO width");
+        stream(address,src,n,nullptr);
+    }
+    // A complete DMA command stream. The caller stages both VIF and GS state.
+    void stream(std::uint32_t address,const std::uint8_t* src,std::size_t n,EeGs* gs){
+        if((address!=0x10004000u&&address!=0x10005000u)||(n&3))throw std::out_of_range("unsupported VIF stream width");
         unsigned ch=address==0x10005000u?1:0;
         auto v=vif_[ch]; // do not commit a partially supported quadword
         if(v.status&0x3f00u)throw std::out_of_range("stalled VIF FIFO");
-        for(unsigned i=0;i<16;i+=4){
+        for(std::size_t i=0;i<n;i+=4){
             const std::uint32_t w=std::uint32_t(src[i])|(std::uint32_t(src[i+1])<<8)|(std::uint32_t(src[i+2])<<16)|(std::uint32_t(src[i+3])<<24);
             if(v.mask_next){v.mask=w;v.mask_next=false;continue;}
             if(w&0x80000000u)throw std::out_of_range("VIF command IRQ unsupported");
@@ -49,6 +55,11 @@ public:
             case 7:v.mark=imm;v.status|=64u;break;
             case 0x10:case 0x11:case 0x13:break; // idle only
             case 0x20:v.mask_next=true;break;
+            case 0x50:case 0x51:{
+                const std::size_t qwc=imm?imm:65536;
+                if(!ch||!gs||qwc>(n-i-4)/16||(gif_stop_&8))throw std::out_of_range("truncated/unsupported VIF DIRECT");
+                gs->gif_packet(src+i+4,qwc);i+=qwc*16;break;
+            }
             default:throw std::out_of_range("active VIF command unsupported");
             }
         }

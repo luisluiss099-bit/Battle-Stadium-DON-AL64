@@ -149,7 +149,8 @@ public:
                 try{
                     if(!mapped(table,36)||(table&3)||read(table,4)!=0x41c00000||read(table+4,4)!=0)throw std::runtime_error("bad export header");
                     std::string name;for(unsigned j=0;j<8;++j){char ch=char(read(table+12+j,1));if(!ch)break;name+=ch;}
-                    if(name.empty()||libraries.count(name))throw std::runtime_error("duplicate/empty export name");
+                    if(name.empty())throw std::runtime_error("empty export name");
+                    if(libraries.count(name)){IopSync::complete(c,0xffffffffu);continue;}
                     Library lib{table,read(table+8,4)&0xffffu,{}};
                     for(unsigned j=0;j<256;++j){U slot=table+20+4*j;if(!mapped(slot,4))throw std::runtime_error("export table bounds");U ptr=read(slot,4);if(!ptr)break;if((ptr&3)||!mapped(ptr,4))throw std::runtime_error("bad export pointer");lib.entries.push_back(ptr);}
                     if(lib.entries.size()<4||lib.entries.size()==256)throw std::runtime_error("export table length");

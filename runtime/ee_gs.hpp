@@ -45,7 +45,7 @@ class EeGs {
         switch(reg){
         case 0:regs_[0]=value;have_vertex_=false;return;
         case 5:if(!have_vertex_){vertex_=value;have_vertex_=true;}else{sprite(vertex_,value);have_vertex_=false;}return;
-        case 1:case 0x18:case 0x19:case 0x1a:case 0x1b:case 0x40:case 0x41:case 0x42:case 0x43:case 0x45:case 0x46:case 0x47:case 0x48:case 0x4c:case 0x4d:case 0x4e:case 0x4f:regs_[reg]=value;return;
+        case 1:case 0x18:case 0x19:case 0x1a:case 0x1b:case 0x3b:case 0x40:case 0x41:case 0x42:case 0x43:case 0x45:case 0x46:case 0x47:case 0x48:case 0x4c:case 0x4d:case 0x4e:case 0x4f:regs_[reg]=value;return;
         case 0x61:csr_|=2;return;
         case 0x7f:return;
         default:throw std::out_of_range("unsupported GS A+D register");

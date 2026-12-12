@@ -64,5 +64,18 @@ int main(){
     image.memory.sif().iop_publish(0x2000,0x10000);require(image.memory.read32(0x1000f210)==0x2000&&image.memory.read32(0x1000f230)==0x10000,"IOP published mailboxes");
     write32(0x1000f230,0x10000);require(image.memory.sif().get(4)==0,"SIF flag acknowledgement");
     write32(0x1000f220,0x20000);image.memory.sif().iop_ack(0x20000);require(image.memory.sif().get(3)==0,"EE flag acknowledgement");
+    write32(0x70000000,0x12345678);require(image.memory.read32(0x70000000)==0x12345678&&image.memory.read32(0)!=0x12345678,"scratchpad distinct RAM");
+    rejected([&]{image.memory.write(0x70003fff,bytes,4);});image.memory.zero(0x70000000,4);require(image.memory.read32(0x70000000)==0,"scratchpad zero");
+    write32(0x10003000,0);
+    // CNT carries STCYCL, END carries DIRECT to a real GS A+D packet.
+    write32(0x4000,0x10000001);write32(0x4010,0x01000404);
+    write32(0x4020,0x70000003);write32(0x403c,0x50000002);
+    write32(0x4040,0x8001);write32(0x4044,0x10000000);write32(0x4048,14);
+    write32(0x4050,0);write32(0x4054,0x80);write32(0x4058,0x3b);
+    write32(0x10009030,0x4000);write32(0x10009000,0x105);
+    require(image.memory.read32(0x10003c40)==0x0404&&image.memory.read32(0x10009030)==0x4060&&!(image.memory.read32(0x10009000)&0x100)&&(image.memory.read32(0x1000e010)&2),"VIF1 chain complete");
+    // Invalid stream rolls back VIF and DMAC state.
+    write32(0x4000,0x70000001);write32(0x4010,0x01000101);write32(0x4014,0x14000000);write32(0x10009030,0x4000);
+    rejected([&]{write32(0x10009000,0x105);});require(image.memory.read32(0x10003c40)==0x0404&&image.memory.read32(0x10009030)==0x4000,"VIF1 chain rollback");
     std::cout<<"EE memory and ELF loader checks passed\n";
 }
