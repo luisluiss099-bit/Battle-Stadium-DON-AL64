@@ -81,5 +81,16 @@ int main(){
     check(step(c,m).stop==Stop::none&&c.delay);
     check(step(c,m).stop==Stop::none&&c.pc==0x202c&&c.gpr[2].lo==3);
     check(step(c,m).stop==Stop::none&&c.pc==0x2034&&!c.delay&&c.gpr[2].lo==3);
+    c.pc=0x2040;c.delay=false;c.gpr[1]={0x1234,0xabcd};
+    word(m,0x2040,r(0,1,2,0x38)|(8u<<6));
+    word(m,0x2044,(28u<<26)|(1u<<16)|(3u<<11)|(27u<<6)|0x29);
+    word(m,0x2048,(28u<<26)|(3u<<21)|(3u<<16)|(4u<<11)|(14u<<6)|9u);
+    word(m,0x204c,i(31,0,4,0x400));
+    word(m,0x2050,i(30,0,5,0x400));
+    check(step(c,m).stop==Stop::none&&c.gpr[2].lo==0x123400);
+    check(step(c,m).stop==Stop::none&&c.gpr[3].lo==0x1234123412341234ULL&&c.gpr[3].hi==0xabcdabcdabcdabcdULL);
+    check(step(c,m).stop==Stop::none&&c.gpr[4].lo==c.gpr[3].lo&&c.gpr[4].hi==c.gpr[3].lo);
+    check(step(c,m).stop==Stop::none);
+    check(step(c,m).stop==Stop::none&&c.gpr[5].lo==c.gpr[4].lo&&c.gpr[5].hi==c.gpr[4].hi);
     std::cout<<"EE CPU checks passed\n";
 }

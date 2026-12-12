@@ -74,6 +74,13 @@ StepResult step(EeCpu& c,EeMemory& m){
             case 0x2b: if(sa)return stop(Stop::unsupported);put(rd,a<b);break;
             case 0x2d: if(sa)return stop(Stop::unsupported);put(rd,a+b);break;
             case 0x2f: if(sa)return stop(Stop::unsupported);put(rd,a-b);break;
+            case 0x38:case 0x3c:if(rs)return stop(Stop::unsupported);put(rd,b<<(sa+(fn==0x3c?32:0)));break;
+            case 0x3a:case 0x3e:if(rs)return stop(Stop::unsupported);put(rd,b>>(sa+(fn==0x3e?32:0)));break;
+            case 0x3b:case 0x3f:{
+                if(rs)return stop(Stop::unsupported);
+                unsigned sh=sa+(fn==0x3f?32:0);
+                put(rd,(b>>sh)|((b>>63)&&sh?(~0ULL<<(64-sh)):0));break;
+            }
             default:return stop(Stop::unsupported);
             }break;
         case 1:
@@ -131,10 +138,24 @@ StepResult step(EeCpu& c,EeMemory& m){
             if(fn==0x28&&sa==0x10){
                 const auto h=satpair(c.gpr[rs].hi,c.gpr[rt].hi);
                 const auto l=satpair(a,b);if(rd)c.gpr[rd]={l,h};
+            }else if(fn==0x29&&sa==27&&!rs){
+                const U64 lo=(b&0xffffu)*0x0001000100010001ULL;
+                const U64 hi=(c.gpr[rt].hi&0xffffu)*0x0001000100010001ULL;
+                if(rd)c.gpr[rd]={lo,hi};
+            }else if(fn==9&&sa==14){
+                if(rd)c.gpr[rd]={b,a}; // PCPYLD
+            }else if(fn==0x29&&sa==14){
+                const U64 h=c.gpr[rt].hi,l=c.gpr[rs].hi;if(rd)c.gpr[rd]={l,h}; // PCPYUD
             }else if((fn==0x11||fn==0x13)&&!(w&0x001fffc0)){
                 if(fn==0x11)c.hi1=a;else c.lo1=a;
             }else return stop(Stop::unsupported);
             break;
+        case 30:{
+            const U32 addr=U32(a+sx16(imm));if(addr&15)return stop(Stop::unsupported);
+            const U64 lo=U64(m.read32(addr))|(U64(m.read32(addr+4))<<32);
+            const U64 hi=U64(m.read32(addr+8))|(U64(m.read32(addr+12))<<32);
+            if(rt)c.gpr[rt]={lo,hi};break;
+        }
         case 31:{
             const U32 addr=U32(a+sx16(imm));
             if(addr&15)return stop(Stop::unsupported);

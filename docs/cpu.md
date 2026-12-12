@@ -50,3 +50,7 @@ Guest-visible synthetic syscall table at 0x80070000. Registered guest functions 
 ## v0.0.12
 
 REGIMM BLTZ/BGEZ/BLTZL/BGEZL and delay-slot tests. Host probe is exported as a CI artifact for local execution against user-owned files. No guest data in CI.
+
+## v0.0.13
+
+64-bit immediate shifts and packed register copies, aligned LQ (unaligned accesses still stop), synthetic register/quadword round-trip tests. Host probe budget increased to 5 million. No timing or BIOS fidelity claim.

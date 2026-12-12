@@ -9,7 +9,7 @@ int main(int argc,char**argv){
     if(argc!=2&&argc!=3){std::cerr<<"usage: ee_probe local.elf [max_steps]\n";return 2;}
     try{
         unsigned long count=argc==3?std::stoul(argv[2]):1000;
-        if(!count||count>1000000)throw std::invalid_argument("max_steps outside 1..1000000");
+        if(!count||count>5000000)throw std::invalid_argument("max_steps outside 1..5000000");
         std::ifstream f(argv[1],std::ios::binary);if(!f)throw std::runtime_error("cannot open ELF");
         f.seekg(0,std::ios::end);auto size=f.tellg();
         if(size<0||size>64*1024*1024)throw std::runtime_error("ELF too large");
