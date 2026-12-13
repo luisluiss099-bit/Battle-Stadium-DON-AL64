@@ -6,7 +6,7 @@
 namespace al64 {
 std::string diagnose(const ReadAt& read,unsigned limit){
     if(!limit||limit>10000000)throw std::invalid_argument("Step limit outside 1..10000000");
-    auto image=load_elf(read_game_elf(read));EeCpu cpu;cpu.pc=image.entry;EeKernel kernel(image.image_end,image.writable_bss);
+    auto image=load_elf(read_game_elf(read));EeCpu cpu;cpu.pc=image.entry;EeKernel kernel(image.image_end,image.writable_bss,image.writable_load);
     std::shared_ptr<const IsoDisc> disc;
     std::uint8_t magic[4];read(0,magic,4);
     if(!(magic[0]==0x7f&&magic[1]=='E'&&magic[2]=='L'&&magic[3]=='F'))disc=std::make_shared<IsoDisc>(read);

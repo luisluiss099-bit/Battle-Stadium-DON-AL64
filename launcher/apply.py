@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Aplica a launcher Battle Stadium D.O.N sobre um checkout do ARMSX2.
+
+Uso: python3 launcher/apply.py <caminho-do-checkout-armsx2>
+
+- copia launcher/overlay/ para platforms/android/app/src/main/
+- torna DonLauncherActivity a Activity do ícone (tira LAUNCHER da BootSplashActivity)
+- desliga o atualizador automático do ARMSX2 (senão ele ofereceria o APK do emulador puro)
+
+Cada troca precisa acontecer exatamente uma vez; se o ARMSX2 mudar, o script falha
+com uma mensagem clara em vez de gerar um APK quebrado.
+"""
+import pathlib
+import shutil
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+
+
+def replace_once(path: pathlib.Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    count = text.count(old)
+    if count != 1:
+        sys.exit(f"apply.py: esperado 1 trecho em {path}, encontrado {count}:\n{old}")
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    root = pathlib.Path(sys.argv[1]).resolve()
+    app = root / "platforms/android/app"
+    main_dir = app / "src/main"
+    if not (main_dir / "AndroidManifest.xml").is_file():
+        sys.exit(f"apply.py: {root} não parece um checkout do ARMSX2")
+
+    # 1. arquivos novos / ícone
+    for src in (HERE / "overlay").rglob("*"):
+        if src.is_file():
+            dst = main_dir / src.relative_to(HERE / "overlay")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            print("overlay:", dst.relative_to(root))
+
+    # 2. manifesto
+    manifest = main_dir / "AndroidManifest.xml"
+    replace_once(
+        manifest,
+        """            android:theme="@style/Theme.ARMSX2.Boot">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.GAME" />
+            </intent-filter>""",
+        """            android:theme="@style/Theme.ARMSX2.Boot">""",
+    )
+    replace_once(
+        manifest,
+        """        <activity
+            android:name=".BootSplashActivity\"""",
+        """        <!-- Battle Stadium D.O.N: tela de entrada do port (pede a ISO uma vez e abre o jogo). -->
+        <activity
+            android:name="com.armsx2.don.DonLauncherActivity"
+            android:exported="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.GAME" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".BootSplashActivity\"""",
+    )
+
+    # 3. sem atualizador do emulador puro no flavor github
+    replace_once(
+        app / "build.gradle.kts",
+        """            buildConfigField("boolean", "STORAGE_ALL_FILES", "true")
+            // In-app GitHub-release updater.""",
+        """            buildConfigField("boolean", "STORAGE_ALL_FILES", "true")
+            // DON launcher: updater off (it would offer the plain ARMSX2 APK).
+            // In-app GitHub-release updater.""",
+    )
+    replace_once(
+        app / "build.gradle.kts",
+        """            buildConfigField("boolean", "IN_APP_UPDATER", "true")""",
+        """            buildConfigField("boolean", "IN_APP_UPDATER", "false")""",
+    )
+    print("apply.py: launcher DON aplicada")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,35 @@
+# Battle Stadium D.O.N — launcher Android (ARMSX2)
+
+APK que roda a **cópia original** do jogo (ISO, BIN, CHD ou CSO) usando o ARMSX2, emulador de PS2 de código aberto (GPL-3.0) baseado no PCSX2. Nada do jogo vai no APK nem no repositório.
+
+## Como funciona
+
+1. O ícone **Battle Stadium D.O.N** abre a tela do port.
+2. Na primeira vez, você escolhe a ISO. A launcher lê o `SYSTEM.CNF` e confere o serial **SLPS_256.75**. Se for outro jogo ou um formato compactado, ela pergunta antes de continuar.
+3. O ARMSX2 pede a **BIOS do seu PS2** (só na primeira vez) e inicia o jogo.
+4. Das próximas vezes, tocar no ícone abre o jogo direto.
+5. Segure o ícone → **Trocar ISO** para escolher outra cópia.
+
+## Arquivos
+
+- `ARMSX2_REF` — versão do ARMSX2 usada (tag `3.0.3`).
+- `apply.py` — aplica a launcher num checkout do ARMSX2. Falha com mensagem clara se o upstream mudar.
+- `overlay/` — Activity da launcher (`DonLauncherActivity.kt`) e o ícone original.
+- `../.github/workflows/launcher-apk.yml` — build no GitHub Actions.
+
+## Gerar o APK
+
+Suba esta pasta e o workflow para o repositório. Em **Actions → DON launcher APK (ARMSX2) → Run workflow**. Quando terminar (cerca de 1 a 2 horas na primeira vez), baixe o artefato `Battle-Stadium-DON-PS2-Android-arm64` e instale o APK.
+
+Local (Linux com Android SDK, NDK 29.0.14206865, CMake 3.31.6 e Rust):
+
+    git clone --depth 1 --branch 3.0.3 --recurse-submodules https://github.com/ARMSX2/ARMSX2 armsx2
+    python3 launcher/apply.py armsx2
+    cd armsx2/platforms/android
+    python3 app/src/main/cpp/3rdparty/shaderc/utils/git-sync-deps
+    rustup target add aarch64-linux-android
+    ./gradlew :app:assembleGithubRelease -Parmsx2.applicationId=org.androidlegacy.don.ps2 "-Parmsx2.appLabel=Battle Stadium D.O.N"
+
+## Licença
+
+O APK é um trabalho derivado do ARMSX2/PCSX2, portanto é **GPL-3.0**: o código-fonte da launcher (esta pasta) deve continuar público junto com o APK. O APK sai assinado com chave de debug, para instalação manual. Projeto não oficial, sem vínculo com os detentores dos direitos do jogo.

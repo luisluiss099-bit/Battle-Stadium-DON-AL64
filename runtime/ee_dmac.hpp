@@ -40,6 +40,9 @@ public:
         channels_[1][0]=(control&0x0000ffffu&~0x100u)|(tag&0xffff0000u);
         channels_[1][1]=madr;channels_[1][2]=0;channels_[1][3]=next;global_[1]|=2;
     }
+    void complete_spr(unsigned channel,U control,U bytes){
+        auto& c=channels_.at(channel);c[0]=control&~0x100u;c[1]+=bytes;c[2]=0;c[8]=(c[8]+bytes)&0x3fffu;global_[1]|=1u<<channel;
+    }
     void complete_gif(U control,U bytes){channels_[2][0]=control&~0x100u;channels_[2][1]+=bytes;channels_[2][2]=0;global_[1]|=4;}
     void stop_sif(unsigned channel){channels_[channel==0?5:6][0]&=~0x100u;}
     bool sif0_armed()const{return (channels_[5][0]&0x100)!=0;}

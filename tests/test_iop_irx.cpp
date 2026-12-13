@@ -27,5 +27,11 @@ int main(){
     put(ram,0,0xa8220003);put(ram,4,0xb8220000);put(ram,8,0x88230003);put(ram,12,0x98230000);put(ram,16,0);
     for(unsigned i=0;i<5;++i)check(cpu.step(read,write)==al64::IopCpu::Stop::none);
     check(cpu.r[3]==0x12345678&&ram[65]==0x78&&ram[68]==0x12&&ram[69]==0);
+    // Signed, unsigned, zero-divisor and signed overflow semantics.
+    cpu={};put(ram,0,0x0022001a);cpu.r[1]=U(-17);cpu.r[2]=5;
+    check(cpu.step(read,write)==al64::IopCpu::Stop::none&&cpu.lo==U(-3)&&cpu.hi==U(-2));
+    cpu.pc=0;cpu.r[2]=0;check(cpu.step(read,write)==al64::IopCpu::Stop::none&&cpu.lo==1&&cpu.hi==U(-17));
+    cpu.pc=0;cpu.r[1]=0x80000000u;cpu.r[2]=U(-1);check(cpu.step(read,write)==al64::IopCpu::Stop::none&&cpu.lo==0x80000000u&&cpu.hi==0);
+    cpu.pc=0;put(ram,0,0x0022001b);cpu.r[1]=0xffffffffu;cpu.r[2]=2;check(cpu.step(read,write)==al64::IopCpu::Stop::none&&cpu.lo==0x7fffffffu&&cpu.hi==1);
     std::cout<<"IRX relocation and R3000A checks passed\n";
 }
