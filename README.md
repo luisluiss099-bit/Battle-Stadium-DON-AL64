@@ -1,4 +1,4 @@
-# Battle Stadium D.O.N AL64 — v0.0.18
+# Battle Stadium D.O.N AL64 — v0.0.19
 
 Independent Android Legacy static recompilation prototype targeting Android ARM64. Not a playable port. Android diagnostic APK uses the native reference runtime (not full static recompilation). No code from another Battle Stadium D.O.N port is included. Users must provide their own original PS2 game files locally. Do not commit the disc image, original executable, assets, generated game code or compiled game code.
 
@@ -110,3 +110,47 @@ Implement bounded VIF1 source-chain DMA walking in main RAM (REFE/CNT/NEXT/REF/C
 ## Transient audio module and SPU2 checkpoint
 
 The duplicate Sound_Device_Library startup now returns its genuine nonresident result (1) and a transient module ID without replacing the existing library. This is restricted to a verified duplicate registration path, balanced interrupt state, and writes within the candidate image or its startup stack; other nonresident paths remain unsupported. Added bounded guest logging, selected SYSCLIB functions, IOP VBLANK waits and initial SPU2 register/PIO sound RAM state with a deterministic dry ADPCM-to-PCM renderer. The renderer is tested with synthetic blocks, not clocked by the running game; ADSR, interpolation fidelity, effects, DMA, IRQ and Android audio output remain incomplete. Host original-disc probe passed the second sound library, sdr_driver and CRI_ADX_Driver, reaching 30,596,677 EE steps before CreateThread rejects a new descriptor (attribute 0x20, static stack in the file-backed image). No playable release. Local 14 CTest suites and five Python tests passed. References: https://ps2dev.github.io/ps2sdk/loadcore_8h.html and https://psi-rockin.github.io/ps2tek/index.html .
+
+## Initial triangle rasterization checkpoint
+
+Adds bounded untextured GS triangle lists (flat and Gouraud), approximate fixed-point coverage and interpolated Z, plus packed PRIM/RGBA/XYZ2 decoding. Regression fixtures cover winding, clipping by triangle edges, interpolation and packet rollback. Not exact GS DDA; textures, blending, strips/fans, VU microprograms, ADC, Android display and original-disc validation remain incomplete. No playable build. Reference: https://psi-rockin.github.io/ps2tek/index.html .
+
+## Original-disc scheduler and interrupt checkpoint
+
+Local original ISO probe confirms CreateThread initialized static stack fix. Added bounded non-current thread suspension/resumption, old-priority return, interrupt-driven idle semaphore wait, and ordered INTC/DMAC handler chains. The SDK alarm callback resumes the main thread; second VBLANK registration passes. Probe reached 35,647,054 runtime iterations (including idle clock ticks), then resident IOP RPC function 0x40c stopped at IOP PC 0x29bf0 reading DMA register 0x1f8010c8. 14 CTest suites and 5 Python tests passed locally. No actual gameplay, self-suspension quirk and full interrupt ABI remain incomplete. Reference: https://psi-rockin.github.io/ps2tek/ . Original disc remains local.
+
+## Original-disc SPU2 DMA and interrupt-thread checkpoint
+
+Added bounded SPU2 normal DMA writes, two planar PCM AutoDMA buffers, DMA completion IRQ dispatch, and non-rescheduling iReferThreadStatus/iGetThreadId/iWakeupThread. Original ISO advanced through the first 2048-byte AutoDMA transfer and interrupt thread calls to 72,673,567 runtime iterations (including idle clock ticks), stopping on resident IOP RPC server 1122080 function 256: sysmem:4, mode 0, size 17024 at IOP PC 1045188. 14 CTest suites and five Python tests passed locally. PCM mixer is tested independently; playback clock, full DMA timing, Android audio and gameplay are not implemented. Original data stays local. Reference: https://psi-rockin.github.io/ps2tek/ .
+
+### Shared IOP heap checkpoint
+
+Original-disc RPC now passes the sysmem:4 request using the shared allocation map. Guest allocations are aligned to 256 bytes, cannot overlap modules/stacks or host allocations, and can only be freed by their owner. Module load, VBLANK, and resident RPC stage heap changes with RAM and CPU state. Original-disc execution next stops in the same RPC on timrman:4 (source 1, 32-bit counter), IOP PC 1045628. All 19 local test suites passed. Gameplay remains unverified.
+
+### IOP hard timers and VSYNC checkpoint
+
+Local original ISO passes timrman:4/20/22/23 and executes the actual timer callback and woken worker. Added approximate system-clock timer prescaling, guest callback return/rearm, IOP sleep/wakeup, 64-bit system time conversion, QueryIntrContext, EE SetVSyncFlag, and DIV1/DIVU1. The 500,000,000-iteration probe reaches its raised limit without an unsupported-opcode stop, but remains in recurring VBLANK/RPC activity; this is not evidence of gameplay or full boot. Timing is approximate, and repeated VBLANK/RPC requires diagnosis. All 14 CTest and 5 Python suites pass locally, including timer callback, wakeup, VSYNC and division regressions. No game assets uploaded. Technical reference: https://psi-rockin.github.io/ps2tek/ .
+
+### Clocked SPU2 DMA checkpoint
+
+The original sound driver enabled DMA interrupts before registering its handler. Preserve that enable state and GP, deliver pending IRQs even with no runnable thread, expose DMA busy/completed STATX, and consume planar AutoDMA buffers at an approximate 48 kHz. Added R3000A DIV/DIVU and regression fixtures for queued PCM and callback delivery. The original ISO now completes DMA callbacks that formerly stalled; a 150,000,000-iteration local run reached the limit with 23,440 mixed frames, all silent, still recurring VSYNC/RPC. Synthetic PCM output is nonzero; no audible game output or Android gameplay verified. All 14 CTest and 5 Python suites passed locally. Reference: https://ps2dev.github.io/ps2sdk/spu2_8c_source.html .
+
+### IPU initialization checkpoint
+
+Original-disc tracing confirms sound driver completion status now returns 1 and subsequent bank DMA requests advance through different addresses. Execution reached SQRT.S at 248,441,054 runtime iterations. Implemented the bounded nonnegative finite EE SQRT.S subset (operand FT, approximate truncation), with positive and rejected-negative tests. Next original-disc stop: 248,494,297 iterations at EE PC 0x10bc58, writing 0x40000000 to IPU_CTRL (0x10002010). Mixed 40,293 silent frames; no gameplay or audible output verified. 14 CTest suites passed. Reference: https://psi-rockin.github.io/ps2tek/ .
+
+### IPU tables and EE floating-point checkpoint
+
+Implemented idle IPU reset, FIFO, BCLR, SETIQ and SETVQ with real table consumption and completion IRQ, plus SETTH register state. Active MPEG decoding remains unsupported. Added finite MAX.S/MIN.S and flush-to-zero on arithmetic underflow (FPU flags and extended values remain incomplete). Original-disc probe passed IPU initialization, then reached 301,883,416 runtime iterations at EE PC 0x2bbd6c, instruction 0xd8a10000 (LQC2). 49,449 mixed frames remained silent. 14 local CTest and five Python suites passed before the final underflow fix; CPU regression also passed afterwards. No gameplay or Android display verified. Reference: https://psi-rockin.github.io/ps2tek/ .
+
+### VU0 macro geometry and scratchpad DMA checkpoint
+
+Added bounded VU0 vector register transfers (LQC2/SQC2, QMTC2/QMFC2), broadcast multiply/accumulate macro operations, finite scalar MADD/MSUB family, and normal SPR DMA copying between RAM and scratchpad. Original-disc run passes the observed vector matrix routine and SPR DMA, then stops at runtime iteration 303,090,214 at PC 0x2d7bc8, instruction 0x46005283 (DIV.S). All 14 local CTest and 5 Python suites passed. VU microprograms, complete flags/precision, rendered Android display, sound and controls remain unverified; no playable release. 49,677 mixed frames are still silent. Reference: https://psi-rockin.github.io/ps2tek/ .
+
+### EE DIV.S division-by-zero checkpoint
+
+DIV.S with an exponent-zero divisor (zero or denormal) no longer stops the runtime: as on the EE FPU it returns ±max float (sign of x XOR y) and sets D/SD, or I/SI for 0/0, without a trap. This is the instruction where the previous original-disc run stopped (PC 0x2d7bc8, 0x46005283). New regression cases cover positive, negative-denormal and 0/0 divisors. 14 CTest suites and 5 Python suites passed locally. The original-disc probe was not re-run in this session (no game data here). Still diagnostic only.
+
+## Playable APK: Battle Stadium D.O.N launcher (ARMSX2)
+
+The playable path is in [`launcher/`](launcher/README.md): a dedicated Android launcher built on ARMSX2 (GPL-3.0, PCSX2-based). Workflow: `.github/workflows/launcher-apk.yml`. The native runtime above continues as an independent research project.

@@ -9,11 +9,11 @@ int main(int argc,char**argv){
     if(argc!=2&&argc!=3){std::cerr<<"usage: ee_probe local.iso-or-elf [max_steps]\n";return 2;}
     try{
         unsigned long count=argc==3?std::stoul(argv[2]):1000;
-        if(!count||count>100000000)throw std::invalid_argument("max_steps outside 1..100000000");
+        if(!count||count>500000000)throw std::invalid_argument("max_steps outside 1..500000000");
         std::ifstream f(argv[1],std::ios::binary);if(!f)throw std::runtime_error("cannot open ELF");
         auto read=[&](std::uint64_t off,std::uint8_t* dst,std::size_t n){f.clear();f.seekg(off);if(!f.read(reinterpret_cast<char*>(dst),n))throw std::runtime_error("Short read");};
         auto image=al64::load_elf(al64::read_game_elf(read));al64::EeCpu cpu;cpu.pc=image.entry;
-        al64::EeKernel kernel(image.image_end,image.writable_bss);
+        al64::EeKernel kernel(image.image_end,image.writable_bss,image.writable_load);
         std::uint8_t magic[4];read(0,magic,4);std::shared_ptr<const al64::IsoDisc> disc;
         if(!(magic[0]==0x7f&&magic[1]=='E'&&magic[2]=='L'&&magic[3]=='F'))disc=std::make_shared<al64::IsoDisc>(read);
         kernel.iop.emplace(disc);kernel.iop->start(image.memory);
@@ -41,10 +41,16 @@ int main(int argc,char**argv){
                 }
                 for(unsigned r=0;r<32;++r)std::cout<<"r"<<std::dec<<r<<"=0x"<<std::hex<<cpu.gpr[r].lo<<" "<<(r%4==3?"\n":"");
                 std::cout<<"hi=0x"<<cpu.hi<<" lo=0x"<<cpu.lo<<"\n";
+                if(kernel.iop){auto a=kernel.iop->audio_stats();std::cout<<std::dec<<"audio_frames="<<a[0]<<" nonzero="<<a[1]<<" peak="<<a[2]<<"\n";}
                 if(kernel.iop&&!kernel.iop->last_error().empty())std::cout<<kernel.iop->last_error()<<"\n";
                 return 1;
             }
         }
-        std::cout<<"step budget reached: "<<count<<" pc=0x"<<std::hex<<cpu.pc<<"\n";
+        std::cout<<"step budget reached: "<<count<<" pc=0x"<<std::hex<<cpu.pc<<" idle="<<kernel.idle<<" irq="<<kernel.irq_active<<" cop0="<<cpu.cop0_status<<" word="<<image.memory.read32(cpu.pc)<<"\n";
+        for(auto& t:kernel.threads)if(t.used)std::cout<<"thread "<<(&t-kernel.threads.data())<<" state "<<int(t.state)<<" suspended "<<t.suspended<<" priority "<<t.priority<<" pc "<<t.context.pc<<" sem "<<t.waiting_sema<<"\n";
+        for(unsigned i=0;i<4;++i){auto base=0x10000000+0x800*i;std::cout<<"timer "<<i<<" count "<<image.memory.read32(base)<<" mode "<<image.memory.read32(base+0x10)<<" cmp "<<image.memory.read32(base+0x20)<<"\n";}
+        std::cout<<"intc "<<image.memory.read32(0x1000f000)<<" mask "<<image.memory.read32(0x1000f010)<<"\n";
+        if(kernel.iop){auto a=kernel.iop->audio_stats();std::cout<<std::dec<<"audio_frames="<<a[0]<<" nonzero="<<a[1]<<" peak="<<a[2]<<"\n";}
+        std::cout<<"debug="<<kernel.debug_log<<"\n";
     }catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 2;}
 }

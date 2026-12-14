@@ -48,6 +48,8 @@ int main(){
     require(image.memory.read32(0x10001800)==0,"Timer 3 count reset");
     auto writable=fixture();put(writable,76,7);auto wi=load_elf(writable);
     require(wi.writable_bss.size()==1&&wi.writable_bss[0].begin==0x1004&&wi.writable_bss[0].end==0x1010,"writable BSS range");
+    require(image.writable_load.empty(),"read-only PT_LOAD excluded");
+    require(wi.writable_load.size()==1&&wi.writable_load[0].begin==0x1000&&wi.writable_load[0].end==0x1010,"writable PT_LOAD includes initialized data and BSS");
     auto write32=[&](std::uint32_t a,std::uint32_t v){std::uint8_t b[]={std::uint8_t(v),std::uint8_t(v>>8),std::uint8_t(v>>16),std::uint8_t(v>>24)};image.memory.write(a,b,4);};
     write32(0x10003820,7);write32(0x10003810,1);require(image.memory.read32(0x10003820)==0,"VIF reset");
     write32(0x10003c10,2);require(image.memory.read32(0x10003c00)==512,"VIF force break");write32(0x10003c10,8);
@@ -77,5 +79,20 @@ int main(){
     // Invalid stream rolls back VIF and DMAC state.
     write32(0x4000,0x70000001);write32(0x4010,0x01000101);write32(0x4014,0x14000000);write32(0x10009030,0x4000);
     rejected([&]{write32(0x10009000,0x105);});require(image.memory.read32(0x10003c40)==0x0404&&image.memory.read32(0x10009030)==0x4000,"VIF1 chain rollback");
+    // IPU initialization: table data is consumed, with completion only when full.
+    EeIpu ipu;std::uint8_t iq[16];for(unsigned j=0;j<16;++j)iq[j]=j;
+    require(!ipu.write(0x10002010,0x40000000)&&ipu.read(0x10002010)==0,"IPU reset");
+    require(!ipu.write(0x10002000,0x50000000)&&(ipu.read(0x10002010)>>31),"IPU waits for table");
+    for(unsigned j=0;j<4;++j)require(ipu.push(iq,16)==(j==3),"IPU table completion");
+    require(ipu.quant(0,31)==15&&ipu.read(0x10002010)==0,"IPU quant table");
+    require(!ipu.push(iq,16)&&!ipu.push(iq,16)&&ipu.write(0x10002000,0x60000000)&&ipu.vq(17)==1,"IPU VQ table");
+    rejected([&]{ipu.write(0x10002000,0x20000000);});
+    write32(0x1000f000,1u<<8);write32(0x10002000,0);require(image.memory.read32(0x1000f000)&(1u<<8),"IPU command IRQ");
+    // Normal SPR transfers copy actual bytes, wrap SADR, and set completion bits.
+    write32(0x70003ff0,0xdeadbeef);write32(0x70000000,0x01234567);
+    write32(0x1000d010,0x8000);write32(0x1000d080,0x70003ff0);write32(0x1000d020,2);write32(0x1000d000,0x100);
+    require(image.memory.read32(0x8000)==0xdeadbeef&&image.memory.read32(0x8010)==0x01234567&&image.memory.read32(0x1000d020)==0&&(image.memory.read32(0x1000e010)&256),"SPR DMA from scratchpad");
+    write32(0x1000d410,0x8000);write32(0x1000d480,0x100);write32(0x1000d420,2);write32(0x1000d400,0x100);
+    require(image.memory.read32(0x70000100)==0xdeadbeef&&image.memory.read32(0x70000110)==0x01234567&&(image.memory.read32(0x1000e010)&512),"SPR DMA to scratchpad");
     std::cout<<"EE memory and ELF loader checks passed\n";
 }

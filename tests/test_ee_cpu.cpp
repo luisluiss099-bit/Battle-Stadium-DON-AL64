@@ -63,7 +63,13 @@ int main(){
     check(c.fpr[5]==0x3f400000u&&c.fpr[6]==0xbfc00000u);
     check(m.read32(0x300)==0xffffffffu&&m.read32(0x30c)==0xffffffffu&&m.read8(0x310)==5);
     c.fpr[2]=0;word(m,0x1064,cop(2,1,5,3));
-    check(step(c,m).stop==Stop::unsupported&&c.pc==0x1064&&c.fpr[5]==0x3f400000u);
+    // EE DIV.S by zero does not trap: +/-max float, D|SD (or I|SI for 0/0).
+    c.fcr31=0;check(step(c,m).stop==Stop::none&&c.fpr[5]==0x7f7fffffu&&(c.fcr31&0x30060u)==0x10020u);
+    c.pc=0x1064;c.fpr[2]=0x80000001u;c.fcr31=0; // negative denormal divisor counts as -0
+    check(step(c,m).stop==Stop::none&&c.fpr[5]==0xff7fffffu&&(c.fcr31&0x30060u)==0x10020u);
+    c.pc=0x1064;const U32 saved1=c.fpr[1];c.fpr[1]=0;c.fpr[2]=0;c.fcr31=0;
+    check(step(c,m).stop==Stop::none&&c.fpr[5]==0x7f7fffffu&&(c.fcr31&0x30060u)==0x20040u);
+    c.pc=0x1064;c.fpr[1]=saved1;c.fcr31=0;c.fpr[5]=0x3f400000u;
     c.fpr[2]=0x7f800000u;word(m,0x1064,cop(2,1,5,0));
     check(step(c,m).stop==Stop::unsupported&&c.pc==0x1064);
     c.fpr[2]=1;check(step(c,m).stop==Stop::unsupported);
@@ -140,5 +146,32 @@ int main(){
     check(step(c,m).stop==Stop::none&&c.fpr[3]==0x3eaaaaaa);
     c.cop0_taglo=0x1234;word(m,0x215c,i(47,0,0x10,0));word(m,0x2160,(16u<<26)|(2u<<16)|(28u<<11));
     check(step(c,m).stop==Stop::none&&c.cop0_taglo==0);check(step(c,m).stop==Stop::none&&c.gpr[2].lo==0);
+    c.pc=0x2180;c.gpr[1].lo=0xfffffffffffffff9ULL;c.gpr[2].lo=3;c.lo=123;c.hi=456;
+    word(m,0x2180,(28u<<26)|(1u<<21)|(2u<<16)|0x1a);word(m,0x2184,(28u<<26)|(1u<<21)|(2u<<16)|0x1b);
+    check(step(c,m).stop==Stop::none&&c.lo1==0xfffffffffffffffeULL&&c.hi1==~0ULL&&c.lo==123&&c.hi==456);
+    check(step(c,m).stop==Stop::none&&c.lo1==0x55555553&&c.hi1==0);
+    c.gpr[2].lo=0;word(m,0x2188,(28u<<26)|(1u<<21)|(2u<<16)|0x1a);check(step(c,m).stop==Stop::none&&c.lo1==1&&c.hi1==0xfffffffffffffff9ULL);
+    c.pc=0x21c0;c.delay=false;c.fpr[2]=0x40800000;word(m,0x21c0,cop(2,0,3,4));
+    check(step(c,m).stop==Stop::none&&c.fpr[3]==0x40000000);
+    c.fpr[2]=0xbf800000;word(m,0x21c4,cop(2,0,3,4));check(step(c,m).stop==Stop::unsupported&&c.fpr[3]==0x40000000);
+    c.pc=0x2200;c.fpr[1]=0xbf800000;c.fpr[2]=0x40000000;
+    word(m,0x2200,cop(2,1,3,0x28));word(m,0x2204,cop(2,1,4,0x29));
+    check(step(c,m).stop==Stop::none&&c.fpr[3]==0x40000000);
+    check(step(c,m).stop==Stop::none&&c.fpr[4]==0xbf800000);
+    c.fpr[2]=0x9a400000;word(m,0x2208,cop(2,2,3,2));
+    check(step(c,m).stop==Stop::none&&c.fpr[3]==0);
+    c.pc=0x2240;c.gpr[1].lo=0x10000;
+    for(unsigned j=0;j<4;++j)word(m,0x10000+4*j,0x40000000);
+    word(m,0x2240,i(54,1,5,0));word(m,0x2244,i(54,1,1,0));
+    word(m,0x2248,0x4bc129bc); // VMULAx.xyz ACC, vf5, vf1
+    word(m,0x224c,(18u<<26)|(30u<<21)|(1u<<16)|(5u<<11)|(9u<<6)|8u);
+    word(m,0x2250,i(62,1,9,16));
+    for(unsigned j=0;j<5;++j)check(step(c,m).stop==Stop::none);
+    check(m.read32(0x10010)==0x41000000&&m.read32(0x10018)==0x41000000&&m.read32(0x1001c)==0);
+    c.gpr[7]={0x1234567890abcdefULL,0x1122334455667788ULL};
+    word(m,0x2254,(18u<<26)|(5u<<21)|(7u<<16)|(3u<<11));word(m,0x2258,(18u<<26)|(1u<<21)|(8u<<16)|(3u<<11));
+    check(step(c,m).stop==Stop::none&&step(c,m).stop==Stop::none&&c.gpr[7].lo==c.gpr[8].lo&&c.gpr[7].hi==c.gpr[8].hi);
+    c.fpu_acc=0x3f800000;c.fpr[1]=0x40000000;c.fpr[2]=0x40400000;
+    word(m,0x225c,cop(2,1,3,0x1c));check(step(c,m).stop==Stop::none&&c.fpr[3]==0x40e00000);
     std::cout<<"EE CPU checks passed\n";
 }

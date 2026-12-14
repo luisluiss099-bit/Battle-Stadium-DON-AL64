@@ -117,5 +117,53 @@ int main(){
     check(ram[di.base+0x108]==1&&ram[di.base+0x10c]==0&&ram[di.base+0x10e]==4&&ram[di.base+0x11c]==64);
     EeMemory ee;check(!dm.flush_dma(ee)&&ee.read8(0x2000)==0);ee.dmac().arm_sif0();check(dm.flush_dma(ee)&&ee.dmac().sif0_armed());
     for(unsigned i=0;i<16;++i)check(ee.read8(0x2000+i)==3*i+1);
+    // Guest allocations share the host/module reservation map and obey 256-byte alignment.
+    IopAllocations heap{{0x10000,0x210},{0x48000,0x100},{0x1c0000,0x40000}};
+    IopMachine alloc;IopImage hi;hi.base=hi.entry=0x48000;hi.name="heap";hi.bytes.resize(256);
+    put(hi.bytes,0,0x03e08021);put(hi.bytes,4,0x24040000);put(hi.bytes,8,0x24050101);put(hi.bytes,12,0x24060000);
+    put(hi.bytes,16,jal(hi.base+0x70));put(hi.bytes,20,0);put(hi.bytes,24,0x02000008);put(hi.bytes,28,0);
+    hi.imports.emplace(hi.base+0x70,IopImport{"sysmem",0x101,4});
+    x=alloc.load(hi,ram,{},100000,&heap);check(x.stop==IopStartResult::Stop::returned&&x.result==0x10300&&heap.at(x.result)==0x200&&alloc.owns_allocation(x.result));
+    check(iop_allocate(heap,ram,256,2,0x10300)==0);
+    IopImage hf;hf.base=hf.entry=0x49000;hf.name="free";hf.bytes.resize(256);heap.emplace(hf.base,256);
+    put(hf.bytes,0,0x03e08021);put(hf.bytes,4,0x3c040001);put(hf.bytes,8,0x34840300);
+    put(hf.bytes,12,jal(hf.base+0x70));put(hf.bytes,16,0);put(hf.bytes,20,0x02000008);put(hf.bytes,24,0);
+    hf.imports.emplace(hf.base+0x70,IopImport{"sysmem",0x101,5});
+    x=alloc.load(hf,ram,{},100000,&heap);check(x.stop==IopStartResult::Stop::returned&&x.result==0&&!heap.count(0x10300)&&!alloc.owns_allocation(0x10300));
+    // A timer runs guest code, updates the compare period and returns cleanly.
+    IopMachine tm;IopImage ti;ti.base=ti.entry=0x51000;ti.name="timer";ti.bytes.resize(0x200);
+    auto tiw=[&](U off,U v){put(ti.bytes,off,v);};
+    auto tim=[&](U off,U ord){ti.imports.emplace(ti.base+off,IopImport{"timrman",0x101,std::uint16_t(ord)});};
+    tim(0x100,4);tim(0x104,20);tim(0x108,22);tim(0x10c,23);
+    tiw(0,0x03e08021);tiw(4,0x24040001);tiw(8,0x24050020);tiw(12,0x24060100);tiw(16,jal(ti.base+0x100));tiw(20,0);tiw(24,0x00408821);
+    tiw(28,0x02202021);tiw(32,0x24050004);tiw(36,0x3c060005);tiw(40,0x34c61080);tiw(44,0x24070000);tiw(48,jal(ti.base+0x104));tiw(52,0);
+    tiw(56,0x02202021);tiw(60,0x24050001);tiw(64,0x24060000);tiw(68,0x24070100);tiw(72,jal(ti.base+0x108));tiw(76,0);
+    tiw(80,0x02202021);tiw(84,jal(ti.base+0x10c));tiw(88,0);tiw(92,0x02000008);tiw(96,0x24020000);
+    tiw(0x80,0x3c080005);tiw(0x84,0x35081180);tiw(0x88,0x8d090000);tiw(0x8c,0);tiw(0x90,0x25290001);tiw(0x94,0xad090000);tiw(0x98,0x03e00008);tiw(0x9c,0x24020008);
+    x=tm.load(ti,ram);check(x.stop==IopStartResult::Stop::returned&&x.result==0);
+    std::string timer_error;tm.tick_timers(1000);check(!tm.timer_pending());tm.tick_timers(24);check(tm.timer_pending());
+    check(tm.on_timer(ram,timer_error)&&ram[0x51180]==1&&!tm.timer_pending());tm.tick_timers(2000);check(!tm.timer_pending());tm.tick_timers(48);check(tm.timer_pending());
+    check(tm.on_timer(ram,timer_error)&&ram[0x51180]==2);
+    IopSync sw(0x1c0000,0x1f0000,0x20000,0);sw.cpu().r[31]=0x20010;check(sw.wake_thread(1)==0);sw.sleep_thread();check(sw.schedule()&&sw.cpu().pc==0x20010&&sw.threads[1].wakeup==0);sw.cpu().r[31]=0x20020;sw.sleep_thread();check(!sw.schedule()&&sw.thread_status(1)[9]==1);check(sw.wake_thread(1)==0&&sw.schedule()&&sw.cpu().pc==0x20020);
+    // Enable DMA IRQ before registering the callback, then queue two transfers.
+    // The second waits for the PCM consumer to release both physical buffers.
+    IopMachine ad;IopImage ai;ai.base=ai.entry=0x52000;ai.name="adma";ai.bytes.resize(0x2000);
+    U ap=0;auto aw=[&](U w){put(ai.bytes,ap,w);ap+=4;};
+    auto ali=[&](U reg,U value){aw(0x3c000000|(reg<<16)|(value>>16));aw(0x34000000|(reg<<21)|(reg<<16)|(value&65535));};
+    auto acall=[&](U off){aw(jal(ai.base+off));aw(0);};
+    auto ast=[&](U addr,U value,bool half=false){ali(8,addr);ali(9,value);aw((half?0xa5000000u:0xad000000u)|(9<<16));};
+    ai.imports.emplace(ai.base+0x280,IopImport{"intrman",0x101,6});ai.imports.emplace(ai.base+0x288,IopImport{"intrman",0x101,4});ai.imports.emplace(ai.base+0x290,IopImport{"dmacman",0x101,34});
+    aw(0x03e08021);ali(4,0x24);acall(0x280);ali(4,0x24);ali(5,1);ali(6,ai.base+0x200);ali(7,ai.base+0x300);acall(0x288);ali(4,4);acall(0x290);
+    ast(0x1f9001b0,1,true);ast(0x1f900760,0x3fff,true);ast(0x1f900762,0x3fff,true);ast(0x1f90076c,0x3fff,true);ast(0x1f90076e,0x3fff,true);
+    for(U addr:{0x53000u,0x53800u}){ast(0x1f8010c0,addr);ast(0x1f8010c4,0x00200010);ast(0x1f8010c8,0x01000201);}
+    aw(0x02000008);aw(0x24020000);check(ap<=0x200);
+    // IRQ callback increments a word at its argument and returns.
+    put(ai.bytes,0x200,0x8c880000);put(ai.bytes,0x204,0);put(ai.bytes,0x208,0x25080001);put(ai.bytes,0x20c,0xac880000);put(ai.bytes,0x210,0x03e00008);put(ai.bytes,0x214,0x24020001);
+    for(U j=0x1000;j<0x2000;j+=2){ai.bytes[j]=0;ai.bytes[j+1]=0x20;}
+    x=ad.load(ai,ram);check(x.stop==IopStartResult::Stop::returned&&ram[ai.base+0x300]==1&&!ad.device_irq_pending());
+    ad.tick_audio(768*256,ram);check(!ad.device_irq_pending());
+    ad.tick_audio(768*256,ram);check(ad.device_irq_pending());
+    x=ad.run(ram);check(x.stop==IopStartResult::Stop::returned&&ram[ai.base+0x300]==2&&!ad.device_irq_pending());
+    auto stats=ad.audio_stats();check(stats[0]>=512&&stats[1]>=512&&stats[2]>0);
     std::cout<<"IOP event/semaphore scheduler, resident linking and guest RPC callback checks passed\n";
 }

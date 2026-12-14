@@ -5,6 +5,7 @@
 #include "ee_dmac.hpp"
 #include "ee_sif_regs.hpp"
 #include "ee_gs.hpp"
+#include "ee_ipu.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -24,6 +25,7 @@ class EeMemory {
     EeDmac dmac_;
     EeSifRegisters sif_;
     EeGs gs_;
+    EeIpu ipu_;
     static std::uint32_t physical(std::uint32_t addr){
         if((addr>=0x20000000u&&addr<0x22000000u)||(addr>=0x30100000u&&addr<0x32000000u))return addr&0x01ffffffu;
         if(addr>=0x80000000u&&addr<0xc0000000u)return addr&0x1fffffffu;
@@ -83,8 +85,17 @@ public:
             std::uint64_t value=0;for(unsigned i=0;i<8;++i)value|=std::uint64_t(src[i])<<(8*i);gs_.write(addr,value);return;
         }
         if(addr==0x10004000u||addr==0x10005000u){graphics_.fifo(addr,src,len);return;}
+        if(addr==0x10007010){if(ipu_.push(src,len))timers_.raise(1u<<8);return;}
+        if(EeIpu::handles(addr)&&len==4){auto v=std::uint32_t(src[0])|(std::uint32_t(src[1])<<8)|(std::uint32_t(src[2])<<16)|(std::uint32_t(src[3])<<24);if(ipu_.write(addr,v))timers_.raise(1u<<8);return;}
         if((EeTimers::handles(addr)||EeGraphicsControl::handles(addr)||EeDmac::handles(addr)||EeSifRegisters::handles(addr))&&len==4){
             const auto value=std::uint32_t(src[0])|(std::uint32_t(src[1])<<8)|(std::uint32_t(src[2])<<16)|(std::uint32_t(src[3])<<24);
+            if((addr==0x1000d000u||addr==0x1000d400u)&&(value&0x100)){
+                if(value!=0x100u&&value!=0x101u)throw std::out_of_range("unsupported SPR DMA mode");
+                const auto madr=dmac_.read(addr+0x10),sadr=dmac_.read(addr+0x80)&0x3fffu,n=dmac_.read(addr+0x20)*16;
+                auto p=physical(madr);if((madr&15)||(sadr&15))throw std::out_of_range("unaligned SPR DMA");check(p,n);
+                for(std::uint32_t i=0;i<n;++i){auto& b=scratch_[(sadr+i)&0x3fff];if(addr==0x1000d000u)ram_[p+i]=b;else b=ram_[p+i];}
+                dmac_.complete_spr(addr==0x1000d000u?8:9,value,n);return;
+            }
             if(addr==0x10009000u&&(value&~0xc0u)==0x105){vif1_chain(value);return;}
             if(addr==0x1000a000u&&value==0x101){
                 auto p=physical(dmac_.read(0x1000a010)),qwc=dmac_.read(0x1000a020);
@@ -109,6 +120,7 @@ public:
         addr=physical(addr);
         if(scratch_addr(addr)){check_scratch(addr,4);auto p=addr-0x70000000u;return std::uint32_t(scratch_[p])|(std::uint32_t(scratch_[p+1])<<8)|(std::uint32_t(scratch_[p+2])<<16)|(std::uint32_t(scratch_[p+3])<<24);}
         if(EeGs::handles(addr))return std::uint32_t(gs_.read(addr&~7u)>>((addr&4)*8));
+        if(EeIpu::handles(addr))return ipu_.read(addr);
         if(EeTimers::handles(addr))return timers_.read(addr);
         if(EeGraphicsControl::handles(addr))return graphics_.read(addr);
         if(EeDmac::handles(addr))return dmac_.read(addr);
@@ -127,6 +139,7 @@ struct LoadedElf {
     std::size_t segments;
     std::uint32_t image_end=0;
     std::vector<RamRange> writable_bss{};
+    std::vector<RamRange> writable_load{}; // entire PF_W PT_LOAD, including file-backed data
 };
 LoadedElf load_elf(const std::vector<std::uint8_t>& file);
 }

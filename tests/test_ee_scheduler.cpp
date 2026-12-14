@@ -12,7 +12,7 @@ int main(){
     auto call=[&](U id,U a=0,U b=0){word(m,c.pc,12);c.gpr[3].lo=id;c.gpr[4].lo=a;c.gpr[5].lo=b;return handle_syscall(k,c,m);};
     c.gpr[6].lo=0x1000;c.gpr[8].lo=0x1100;
     check(call(0x3c,0x4000,0x10000)==KernelResult::handled);
-    check(call(0x29,0,32)==KernelResult::handled);
+    check(call(0x29,0,32)==KernelResult::handled&&c.gpr[2].lo==64);
     word(m,0x2004,1);word(m,0x2008,0);
     check(call(0x40,0x2000)==KernelResult::handled);U sem=U(c.gpr[2].lo);
     word(m,0x2104,0x1800);word(m,0x2108,0x12000);word(m,0x210c,0x1000);
@@ -54,5 +54,49 @@ int main(){
     check(call(0x33,1)==KernelResult::handled&&k.threads[1].state==ThreadState::ready);
     check(call(0x23)==KernelResult::handled&&k.current==1);
     check(call(0x21,worker)==KernelResult::handled);
+    // Suspend a ready worker; even raising its priority cannot dispatch it.
+    check(call(0x20,0x2100)==KernelResult::handled);worker=U(c.gpr[2].lo);
+    check(call(0x22,worker)==KernelResult::handled&&k.current==1);
+    check(call(0x37,worker)==KernelResult::handled&&k.threads[worker].suspended);
+    check(call(0x29,worker,16)==KernelResult::handled&&c.gpr[2].lo==32&&k.current==1);
+    check(call(0x30,worker,0x2200)==KernelResult::handled&&m.read32(0x2200)==8);
+    check(call(0x39,worker)==KernelResult::handled&&k.current==worker);
+    check(call(0x32)==KernelResult::handled&&k.current==1);
+    check(call(0x37,worker)==KernelResult::handled);
+    check(call(0x30,worker,0x2200)==KernelResult::handled&&m.read32(0x2200)==12);
+    check(call(0x33,worker)==KernelResult::handled&&k.current==1);
+    check(call(0x30,worker,0x2200)==KernelResult::handled&&m.read32(0x2200)==8);
+    check(call(0x39,worker)==KernelResult::handled&&k.current==worker);
+    check(call(0x23)==KernelResult::handled&&k.current==1);
+    check(call(0x21,worker)==KernelResult::handled);
+    // Interrupt-safe thread operations must not switch context within the syscall.
+    check(call(0x20,0x2100)==KernelResult::handled);worker=U(c.gpr[2].lo);
+    check(call(0x22,worker)==KernelResult::handled&&k.current==1);
+    check(call(0x32)==KernelResult::handled&&k.current==worker);
+    check(call(0xffffffcfu,1,0x2200)==KernelResult::handled&&m.read32(0x2200)==4);
+    check(call(0xffffffd1u)==KernelResult::handled&&c.gpr[2].lo==worker);
+    check(call(0xffffffccu,1)==KernelResult::handled&&k.current==worker&&k.threads[1].state==ThreadState::ready);
+    check(call(0x23)==KernelResult::handled&&k.current==1);
+    check(call(0x21,worker)==KernelResult::handled);
+    // Idle while the only runnable guest waits. A chained IRQ executes both
+    // callbacks, the second signals the semaphore, then restores guest context.
+    k.iop.emplace();
+    word(m,0x1900,0x24020000);word(m,0x1904,0x03e00008);word(m,0x1908,0);
+    word(m,0x1940,0x2403ffbd);word(m,0x1944,0x24040000|sem);word(m,0x1948,12);
+    word(m,0x194c,0x24020000);word(m,0x1950,0x03e00008);word(m,0x1954,0);
+    c.gpr[6].lo=0;check(call(0x10,5,0x1900)==KernelResult::handled);U first=U(c.gpr[2].lo);
+    c.gpr[6].lo=0xffffffffu;check(call(0x10,5,0x1940)==KernelResult::handled);U second=U(c.gpr[2].lo);
+    check(first!=second&&k.irq_handlers[5].size()==2);
+    check(call(0x14,5)==KernelResult::handled);resume=c.pc+4;
+    check(call(0x44,sem)==KernelResult::handled&&k.idle&&k.threads[1].state==ThreadState::waiting);
+    check(kernel_step(k,c,m).stop==Stop::none&&k.idle&&c.pc==resume);
+    m.timers().raise(1u<<5);
+    check(kernel_step(k,c,m).stop==Stop::none&&k.irq_active&&c.pc==0x1900);
+    for(unsigned i=0;i<4;++i)check(kernel_step(k,c,m).stop==Stop::none);
+    check(k.irq_active&&c.pc==0x1940);
+    for(unsigned i=0;i<16&&k.irq_active;++i){auto step=kernel_step(k,c,m);if(step.stop==Stop::syscall)check(handle_syscall(k,c,m)==KernelResult::handled);else check(step.stop==Stop::none);}
+    check(!k.irq_active&&!k.idle&&k.current==1&&c.pc==resume&&c.gpr[2].lo==sem);
+    check(call(0x11,5,second)==KernelResult::handled&&k.irq_handlers[5].size()==1);
+    check(call(0x11,5,first)==KernelResult::handled&&k.irq_handlers[5].empty());
     std::cout<<"Scheduler checks passed\n";
 }

@@ -21,7 +21,7 @@ class IopServices {
     std::vector<std::uint8_t> reply_;
     std::optional<IopMachine> machine_;
     std::map<U,U> resident_modules_;
-    U next_module_id_=32;
+    U next_module_id_=32,timer_phase_=0;
     static constexpr U module_stack_base=0x1c0000;
     U allocate(U size,U mode=0,U requested=0);
     bool release(U addr);
@@ -32,6 +32,8 @@ public:
     bool completed(U id)const{return id&&id<=last_dma_;}
     bool deliver(EeMemory& ee);
     bool on_vblank(EeMemory& ee,unsigned end);
+    bool tick(EeMemory& ee);
+    std::array<std::uint64_t,3> audio_stats()const{return machine_?machine_->audio_stats():std::array<std::uint64_t,3>{};}
     bool reply_pending()const{return !reply_.empty();}
     const std::string& last_error()const{return last_error_;}
     bool rpc_ready()const{return rpc_ready_;}

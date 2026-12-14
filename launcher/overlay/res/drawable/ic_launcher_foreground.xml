@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Battle Stadium D.O.N: arte original (launcher/tools/make_art.py), sem capa ou personagens. -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/don_icon_fg"
+    android:gravity="fill"
+    android:filter="true" />
