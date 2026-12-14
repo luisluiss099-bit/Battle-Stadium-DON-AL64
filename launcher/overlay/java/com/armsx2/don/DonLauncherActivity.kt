@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0+
 // Battle Stadium D.O.N — launcher dedicada sobre o ARMSX2 (fork GPL-3.0 do PCSX2).
-// Esta Activity substitui a tela inicial do emulador: pede a ISO original do usuário
-// uma única vez, confere o disco (SLPS-25675) e depois abre o jogo direto.
-// Nenhum arquivo do jogo é embutido no APK.
+// Esta Activity substitui as telas do emulador: pede a ISO e a BIOS do console do próprio
+// usuário uma única vez, confere os dois arquivos e depois abre o jogo direto.
+// A BIOS é copiada para a pasta interna de BIOS do ARMSX2; com BIOS + jogo no lugar, o ARMSX2
+// pula o assistente de configuração (MainActivityRuntime.adoptPreparedSetup).
+// Nenhum arquivo do jogo ou da BIOS é embutido no APK.
 
 package com.armsx2.don
 
@@ -17,6 +19,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -24,6 +27,7 @@ import android.widget.TextView
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -35,15 +39,25 @@ class DonLauncherActivity : Activity() {
         const val EXTRA_RESET = "don.reset"
         private const val PREFS = "don_launcher"
         private const val KEY_ISO = "iso_uri"
-        private const val REQ_PICK = 4101
+        private const val REQ_PICK_ISO = 4101
+        private const val REQ_PICK_BIOS = 4102
 
         /** Serial do disco de referência (SYSTEM.CNF: BOOT2 = cdrom0:\SLPS_256.75;1). */
         const val EXPECTED_SERIAL = "SLPS_256.75"
         const val GAME_TITLE = "Battle Stadium D.O.N"
+
+        /** Mesma pasta de MainActivityRuntime.internalBiosDir no ARMSX2. */
+        fun biosDir(context: Context): File =
+            File(context.getExternalFilesDir(null) ?: context.dataDir, "bios")
+
+        fun installedBios(context: Context): File? =
+            biosDir(context).listFiles()?.sortedBy { it.name.lowercase() }?.firstOrNull { BiosCheck.isPs2Bios(it) }
     }
 
     private lateinit var status: TextView
-    private lateinit var pick: Button
+    private lateinit var isoButton: Button
+    private lateinit var biosButton: Button
+    private lateinit var playButton: Button
     private lateinit var progress: ProgressBar
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,13 +68,16 @@ class DonLauncherActivity : Activity() {
         }
         publishShortcuts()
 
-        val saved = prefs.getString(KEY_ISO, null)?.let(Uri::parse)
-        if (saved != null && canRead(saved)) {
+        val saved = savedIso()
+        if (saved != null && canRead(saved) && installedBios(this) != null) {
             boot(saved)
             return
         }
-        buildUi(if (saved != null) "Não consegui abrir a ISO salva. Selecione-a novamente." else null)
+        buildUi(if (saved != null && !canRead(saved)) "Não consegui abrir a ISO salva. Selecione-a novamente." else null)
     }
+
+    private fun savedIso(): Uri? =
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ISO, null)?.let(Uri::parse)
 
     // ---------------------------------------------------------------- UI
 
@@ -69,7 +86,7 @@ class DonLauncherActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setGravity(Gravity.CENTER)
-            setPadding((28 * dp).toInt(), (28 * dp).toInt(), (28 * dp).toInt(), (28 * dp).toInt())
+            setPadding((28 * dp).toInt(), (24 * dp).toInt(), (28 * dp).toInt(), (24 * dp).toInt())
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(Color.parseColor("#1A0505"), Color.parseColor("#4A0E0E"), Color.parseColor("#120303")),
@@ -83,34 +100,37 @@ class DonLauncherActivity : Activity() {
             gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
-            text = "Port Android • PS2 (SLPS-25675)"
+            text = "Edição Android • PS2 (SLPS-25675)"
             textSize = 14f
             setTextColor(Color.parseColor("#FFCCBC"))
             gravity = Gravity.CENTER
-            setPadding(0, (4 * dp).toInt(), 0, (24 * dp).toInt())
+            setPadding(0, (4 * dp).toInt(), 0, (18 * dp).toInt())
         })
         root.addView(TextView(this).apply {
-            text = "Selecione a cópia original do seu disco (ISO, BIN, CHD ou CSO).\n\n" +
-                "Na primeira vez, o emulador também vai pedir a BIOS extraída do seu próprio PS2. " +
-                "Depois disso, o jogo abre direto ao tocar no ícone.\n\n" +
-                "Os arquivos ficam só neste aparelho."
+            text = "Para jogar, selecione a cópia do seu disco e a BIOS extraída do seu próprio PS2. " +
+                "É só uma vez: depois o jogo abre direto pelo ícone. Os arquivos ficam só neste aparelho."
             textSize = 15f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         })
-        pick = Button(this).apply {
-            text = "Selecionar ISO do jogo"
-            setOnClickListener { openPicker() }
+        val lp = { top: Int -> LinearLayout.LayoutParams(-1, -2).apply { topMargin = (top * dp).toInt() } }
+        isoButton = Button(this).apply { setOnClickListener { pick(REQ_PICK_ISO) } }
+        root.addView(isoButton, lp(22))
+        biosButton = Button(this).apply { setOnClickListener { pick(REQ_PICK_BIOS) } }
+        root.addView(biosButton, lp(10))
+        playButton = Button(this).apply {
+            text = "▶  Jogar"
+            setOnClickListener { savedIso()?.let(::boot) }
         }
-        root.addView(pick, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (28 * dp).toInt() })
-        progress = ProgressBar(this).apply { visibility = android.view.View.GONE }
-        root.addView(progress, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (16 * dp).toInt() })
+        root.addView(playButton, lp(18))
+        progress = ProgressBar(this).apply { visibility = View.GONE }
+        root.addView(progress, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (12 * dp).toInt() })
         status = TextView(this).apply {
             textSize = 14f
             setTextColor(Color.parseColor("#FFAB91"))
             gravity = Gravity.CENTER
             text = warning ?: ""
-            setPadding(0, (12 * dp).toInt(), 0, 0)
+            setPadding(0, (8 * dp).toInt(), 0, 0)
         }
         root.addView(status)
         root.addView(TextView(this).apply {
@@ -118,33 +138,53 @@ class DonLauncherActivity : Activity() {
             textSize = 11f
             setTextColor(Color.parseColor("#BCAAA4"))
             gravity = Gravity.CENTER
-            setPadding(0, (32 * dp).toInt(), 0, 0)
+            setPadding(0, (24 * dp).toInt(), 0, 0)
         })
         setContentView(root)
+        refresh()
+    }
+
+    private fun refresh() {
+        val iso = savedIso()?.takeIf(::canRead)
+        val bios = installedBios(this)
+        isoButton.text = if (iso != null) "✓ Jogo: ${displayName(iso)}  (trocar)" else "1. Selecionar ISO do jogo"
+        biosButton.text = if (bios != null) "✓ BIOS: ${bios.name}  (trocar)" else "2. Selecionar BIOS do seu PS2"
+        playButton.isEnabled = iso != null && bios != null
     }
 
     private fun setBusy(busy: Boolean, message: String) {
-        pick.isEnabled = !busy
-        progress.visibility = if (busy) android.view.View.VISIBLE else android.view.View.GONE
+        isoButton.isEnabled = !busy
+        biosButton.isEnabled = !busy
+        playButton.isEnabled = !busy && savedIso() != null && installedBios(this) != null
+        progress.visibility = if (busy) View.VISIBLE else View.GONE
         status.text = message
     }
 
-    // ---------------------------------------------------------------- escolha da ISO
+    // ---------------------------------------------------------------- escolha dos arquivos
 
-    private fun openPicker() {
+    private fun pick(request: Int) {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            if (request == REQ_PICK_ISO) {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            }
         }
-        startActivityForResult(i, REQ_PICK)
+        startActivityForResult(i, request)
     }
 
     @Deprecated("Activity result API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQ_PICK || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        when (requestCode) {
+            REQ_PICK_ISO -> checkIso(uri)
+            REQ_PICK_BIOS -> importBios(uri)
+        }
+    }
+
+    private fun checkIso(uri: Uri) {
         runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         setBusy(true, "Verificando o disco…")
         Thread({
@@ -153,13 +193,13 @@ class DonLauncherActivity : Activity() {
                 if (isFinishing) return@runOnUiThread
                 setBusy(false, "")
                 when (result) {
-                    is DiscCheck.Result.Match -> accept(uri)
-                    is DiscCheck.Result.Other -> confirm(
+                    is DiscCheck.Result.Match -> acceptIso(uri)
+                    is DiscCheck.Result.Other -> confirmIso(
                         "Esta imagem parece ser outro jogo (${result.serial}).\n\n" +
-                            "O port foi feito para $GAME_TITLE ($EXPECTED_SERIAL). Usar mesmo assim?",
+                            "Esta edição foi feita para $GAME_TITLE ($EXPECTED_SERIAL). Usar mesmo assim?",
                         uri,
                     )
-                    DiscCheck.Result.Unknown -> confirm(
+                    DiscCheck.Result.Unknown -> confirmIso(
                         "Não consegui confirmar o disco (${displayName(uri)}). " +
                             "Isso é normal em CHD/CSO compactados. Usar este arquivo?",
                         uri,
@@ -169,25 +209,65 @@ class DonLauncherActivity : Activity() {
         }, "don-disc-check").start()
     }
 
-    private fun confirm(message: String, uri: Uri) {
+    private fun confirmIso(message: String, uri: Uri) {
         AlertDialog.Builder(this)
             .setTitle(GAME_TITLE)
             .setMessage(message)
-            .setPositiveButton("Usar") { _, _ -> accept(uri) }
-            .setNegativeButton("Escolher outro") { _, _ -> openPicker() }
+            .setPositiveButton("Usar") { _, _ -> acceptIso(uri) }
+            .setNegativeButton("Escolher outro") { _, _ -> pick(REQ_PICK_ISO) }
             .show()
     }
 
-    private fun accept(uri: Uri) {
+    private fun acceptIso(uri: Uri) {
         getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ISO, uri.toString()).apply()
-        boot(uri)
+        afterStep()
+    }
+
+    /** Copia a BIOS escolhida para a pasta interna do ARMSX2 (só se parecer uma BIOS de PS2). */
+    private fun importBios(uri: Uri) {
+        setBusy(true, "Copiando a BIOS…")
+        val name = displayName(uri)
+        Thread({
+            val ok = runCatching {
+                val dir = biosDir(this).apply { mkdirs() }
+                val tmp = File(dir, ".import.tmp")
+                contentResolver.openInputStream(uri)!!.use { input ->
+                    tmp.outputStream().use { input.copyTo(it) }
+                }
+                if (!BiosCheck.isPs2Bios(tmp)) {
+                    tmp.delete()
+                    false
+                } else {
+                    val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "ps2-bios.bin" }
+                    val target = File(dir, if (safe.startsWith(".")) "ps2-bios.bin" else safe)
+                    target.delete()
+                    tmp.renameTo(target)
+                }
+            }.getOrDefault(false)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (ok) {
+                    setBusy(false, "")
+                    afterStep()
+                } else {
+                    setBusy(false, "Esse arquivo não parece uma BIOS de PS2. Use o dump do seu console (arquivo .bin de 4 MB).")
+                }
+            }
+        }, "don-bios-import").start()
+    }
+
+    /** Com ISO e BIOS prontas, abre o jogo; senão só atualiza a tela. */
+    private fun afterStep() {
+        refresh()
+        val iso = savedIso()?.takeIf(::canRead)
+        if (iso != null && installedBios(this) != null) boot(iso)
     }
 
     // ---------------------------------------------------------------- boot
 
     private fun boot(uri: Uri) {
-        // Mesmo caminho dos atalhos de jogo do ARMSX2 (HomeShortcuts → Main, extra "path"):
-        // o emulador espera a configuração inicial (BIOS) terminar e então inicia o disco.
+        // Mesmo caminho dos atalhos de jogo do ARMSX2 (HomeShortcuts → Main, extra "path").
+        // Com a BIOS na pasta interna e o jogo no intent, o ARMSX2 dispensa o assistente.
         val launch = Intent(this, com.armsx2.Main::class.java).apply {
             action = Intent.ACTION_VIEW
             data = uri
@@ -213,7 +293,7 @@ class DonLauncherActivity : Activity() {
         }
     }.getOrNull() ?: (uri.lastPathSegment ?: "arquivo")
 
-    /** Atalho "Trocar ISO" ao segurar o ícone. */
+    /** Atalho "Trocar arquivos" ao segurar o ícone. */
     private fun publishShortcuts() {
         runCatching {
             val reset = Intent(this, DonLauncherActivity::class.java).apply {
@@ -221,13 +301,50 @@ class DonLauncherActivity : Activity() {
                 putExtra(EXTRA_RESET, true)
             }
             val shortcut = ShortcutInfoCompat.Builder(this, "don_change_iso")
-                .setShortLabel("Trocar ISO")
-                .setLongLabel("Escolher outra cópia do disco")
+                .setShortLabel("Trocar ISO/BIOS")
+                .setLongLabel("Escolher outra ISO ou BIOS")
                 .setIcon(IconCompat.createWithResource(this, applicationInfo.icon))
                 .setIntent(reset)
                 .build()
             ShortcutManagerCompat.setDynamicShortcuts(this, listOf(shortcut))
         }
+    }
+}
+
+/**
+ * Checagem leve de BIOS de PS2: tamanho de ROM (2–16 MB) e a tabela ROMDIR com a entrada
+ * "RESET" no início. A palavra final é do ARMSX2 (getBiosInfoFromFd); se ele recusar, o
+ * assistente dele aparece para o usuário corrigir.
+ */
+object BiosCheck {
+    fun isPs2Bios(file: File): Boolean {
+        if (!file.isFile || file.name.startsWith(".") && file.name != ".import.tmp") return false
+        val len = file.length()
+        if (len < 2L * 1024 * 1024 || len > 16L * 1024 * 1024) return false
+        val head = ByteArray(256 * 1024)
+        val n = runCatching {
+            file.inputStream().use { input ->
+                var total = 0
+                while (total < head.size) {
+                    val r = input.read(head, total, head.size - total)
+                    if (r <= 0) break
+                    total += r
+                }
+                total
+            }
+        }.getOrDefault(-1)
+        if (n <= 0) return false
+        val reset = "RESET".toByteArray(Charsets.US_ASCII) + ByteArray(5)
+        val romdir = "ROMDIR".toByteArray(Charsets.US_ASCII)
+        return indexOf(head, n, reset) >= 0 && indexOf(head, n, romdir) >= 0
+    }
+
+    private fun indexOf(data: ByteArray, len: Int, needle: ByteArray): Int {
+        outer@ for (i in 0..(len - needle.size)) {
+            for (j in needle.indices) if (data[i + j] != needle[j]) continue@outer
+            return i
+        }
+        return -1
     }
 }
 

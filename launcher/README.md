@@ -4,11 +4,14 @@ APK que roda a **cópia original** do jogo (ISO, BIN, CHD ou CSO) usando o ARMSX
 
 ## Como funciona
 
-1. O ícone **Battle Stadium D.O.N** abre a tela do port.
-2. Na primeira vez, você escolhe a ISO. A launcher lê o `SYSTEM.CNF` e confere o serial **SLPS_256.75**. Se for outro jogo ou um formato compactado, ela pergunta antes de continuar.
-3. O ARMSX2 pede a **BIOS do seu PS2** (só na primeira vez) e inicia o jogo.
-4. Das próximas vezes, tocar no ícone abre o jogo direto.
-5. Segure o ícone → **Trocar ISO** para escolher outra cópia.
+1. O ícone **Battle Stadium D.O.N** abre a tela do jogo (não a do emulador).
+2. Na primeira vez, você escolhe a **ISO** e a **BIOS do seu PS2** nessa mesma tela.
+   - A ISO é conferida pelo `SYSTEM.CNF` (serial **SLPS_256.75**). Se for outro jogo ou um formato compactado, a tela pergunta antes de continuar.
+   - A BIOS é conferida (tamanho e tabela ROMDIR) e copiada para a pasta interna de BIOS do ARMSX2. Com BIOS e jogo no lugar, o ARMSX2 pula o próprio assistente de configuração.
+3. O jogo abre direto, e nas próximas vezes basta tocar no ícone.
+4. Segure o ícone → **Trocar ISO/BIOS** para escolher outros arquivos.
+
+A BIOS **não** vem embutida: é software da Sony e não pode ser distribuída no APK. Cada pessoa usa o dump do próprio console.
 
 ## Arquivos
 
