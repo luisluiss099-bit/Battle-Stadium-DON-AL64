@@ -7,6 +7,7 @@ Uso: python3 launcher/apply.py <caminho-do-checkout-armsx2>
 - torna DonLauncherActivity a Activity do ícone (tira LAUNCHER da BootSplashActivity)
 - desliga o atualizador automático do ARMSX2 (senão ele ofereceria o APK do emulador puro)
 - registra as skins de botões "Xbox" e "Nintendo" (overlay/assets/controller_skins)
+- tira "Trocar disco" dos menus de pausa e aplica o tema D.O.N (vermelho escuro + dourado)
 
 Cada troca precisa acontecer exatamente uma vez; se o ARMSX2 mudar, o script falha
 com uma mensagem clara em vez de gerar um APK quebrado.
@@ -98,6 +99,44 @@ def main() -> None:
         """        BuiltinSkin("builtin:nethersx2_old", "NetherSX2 Old", "controller_skins/nethersx2_old"),
         BuiltinSkin("builtin:don_xbox", "Estilo Xbox (A/B/X/Y)", "controller_skins/don_xbox"),
         BuiltinSkin("builtin:don_nintendo", "Estilo Nintendo (B/A/Y/X)", "controller_skins/don_nintendo"),""",
+    )
+    # 5. sem "Trocar disco" nos menus de pausa (o jogo tem um disco só)
+    replace_once(
+        main_dir / "java/com/armsx2/ui/emulation/EmulationMenuScreen.kt",
+        """        MenuAction(str("action.swapDisc"), str("action.swapDisc.detail"), "⏏", null, key = "swapDisc", action = DiscSwap::open),\n""",
+        """        // DON: "Trocar disco" removido (jogo de um disco só).\n""",
+    )
+    replace_once(
+        main_dir / "java/com/armsx2/ui/ps2/Ps2InGame.kt",
+        """        rows["swapDisc"] = listOf(Ps2Node.Action("ingame.disc", swapWord) { com.armsx2.ui.emulation.DiscSwap.open() })\n""",
+        """        // DON: "Trocar disco" removido (jogo de um disco só).\n""",
+    )
+
+    # 6. tema D.O.N (vermelho escuro + dourado) no lugar do "Vermelho", e padrão do app
+    theme = main_dir / "java/com/armsx2/ui/theme/Theme.kt"
+    replace_once(
+        theme,
+        """private val RedScheme = tintedDark(
+    accent = Color(0xFFFF9A90), accentContainer = Color(0xFF6B2B26), onAccentContainer = Color(0xFFFFDAD5),
+    background = Color(0xFF190F0E), surface = Color(0xFF211513), surfaceRaised = Color(0xFF2F1E1B),
+    outline = Color(0xFF503533),
+)""",
+        """// DON: cores da edição Battle Stadium D.O.N (mesma paleta da tela inicial e do ícone).
+private val RedScheme = tintedDark(
+    accent = Color(0xFFFFC94A), accentContainer = Color(0xFF8A2A10), onAccentContainer = Color(0xFFFFE7B0),
+    background = Color(0xFF1A0505), surface = Color(0xFF2A0A08), surfaceRaised = Color(0xFF3A100C),
+    outline = Color(0xFF6B2A1E),
+)""",
+    )
+    replace_once(
+        theme,
+        """MainActivityRuntime.prefs.getString(PreferenceKey, ThemeMode.System.name)""",
+        """MainActivityRuntime.prefs.getString(PreferenceKey, ThemeMode.Red.name)""",
+    )
+    replace_once(
+        main_dir / "assets/i18n/pt-BR.json",
+        """ "app.theme.red": "Vermelho",""",
+        """ "app.theme.red": "D.O.N (vermelho e dourado)",""",
     )
     print("apply.py: launcher DON aplicada")
 

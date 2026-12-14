@@ -13,6 +13,8 @@ O ícone **Battle Stadium D.O.N** abre a tela inicial do jogo (arte própria), n
 - **Gráficos e controles** (toque para alternar): renderizador (Vulkan/OpenGL/Automático), resolução (1x a 4x; padrão 2x), proporção (4:3, 16:9 esticado, tela cheia), pular quadros, mostrar FPS e botões na tela (PlayStation, Xbox, Nintendo). Os gráficos ficam nas configurações por jogo do ARMSX2 (`config.game.SLPS-25675`). Os botões ficam na skin ativa.
 - O aviso "You are using ARMSX2…" começa desligado nesta edição, com autorização dos desenvolvedores do ARMSX2. Dá para religar em Pausa → Configurações → Overlay.
 
+- **Menu de pausa:** usa o tema D.O.N (vermelho escuro e dourado, padrão do app, listado como "D.O.N" em Aparência) e não tem a opção "Trocar disco", porque o jogo é de um disco só.
+
 A BIOS **não** vem embutida: é software da Sony e não pode ser distribuída no APK. Cada pessoa usa o dump do próprio console.
 
 A arte (ícone e fundo) é original, feita por `tools/make_art.py`: arena, explosão de energia e o título em texto. Não usa a capa, o logotipo nem os personagens do jogo, que são protegidos. As skins de botões vêm de `tools/make_skins.py`.
