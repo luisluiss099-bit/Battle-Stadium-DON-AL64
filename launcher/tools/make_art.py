@@ -161,7 +161,7 @@ def splash():
     c = cairo.Context(s)
     horizon = H * 0.62
     arena(c, W, H, horizon)
-    cx, cy = W * 0.36, H * 0.50
+    cx, cy = W * 0.30, H * 0.50
     speed_lines(c, cx, cy, 160, W * 1.2, 140, (1, 0.95, 0.8, 0.10), 0.012)
     energy(c, cx, cy, 380)
     # anel de choque
@@ -173,9 +173,9 @@ def splash():
     c.arc(0, 0, 520, 0, 2 * math.pi)
     c.restore()
     c.stroke()
-    title(c, "BATTLE STADIUM", cx, cy - 175, 92, outline=6,
+    title(c, "BATTLE STADIUM", cx, cy - 160, 80, outline=6,
           fill=[(0, (1, 1, 1)), (1, (0.75, 0.85, 1))])
-    title(c, "D.O.N", cx, cy + 30, 300, outline=14)
+    title(c, "D.O.N", cx, cy + 30, 250, outline=12)
     # escurece a faixa da direita, onde ficam os botões
     g = cairo.LinearGradient(W * 0.55, 0, W * 0.75, 0)
     g.add_color_stop_rgba(0, 0, 0, 0, 0)
