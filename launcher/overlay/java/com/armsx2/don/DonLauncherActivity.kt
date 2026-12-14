@@ -194,10 +194,11 @@ class DonLauncherActivity : Activity() {
             setCornerRadius(14 * dp)
             if (primary) {
                 orientation = GradientDrawable.Orientation.TOP_BOTTOM
-                setColors(intArrayOf(Color.parseColor("#FFE082"), Color.parseColor("#FF9800")))
+                setColors(intArrayOf(Color.parseColor("#F5C45F"), Color.parseColor("#FF9800")))
             } else {
-                setColor(Color.parseColor("#B3101425"))
-                setStroke((1 * dp).toInt(), Color.parseColor("#66FFFFFF"))
+                // Android Legacy: painel azul-marinho com borda ciano (cores do site da marca).
+                setColor(Color.parseColor("#D914212C"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#8064E4DC"))
             }
         }
         setPadding((14 * dp).toInt(), (if (primary) 14 else 9).let { (it * dp).toInt() }, (14 * dp).toInt(), (if (primary) 14 else 9).let { (it * dp).toInt() })
@@ -259,8 +260,25 @@ class DonLauncherActivity : Activity() {
             text = "Toque numa opção para mudar. Vale a partir do próximo início do jogo.\n\n" +
                 "Emulação: ARMSX2 (GPL-3.0), baseado no PCSX2. Projeto não oficial, sem vínculo com os detentores dos direitos."
             textSize = 11f
-            setTextColor(Color.parseColor("#CCFFFFFF"))
+            setTextColor(Color.parseColor("#A5B5C5"))
         }, gap(14))
+
+        // Assinatura da marca Android Legacy (logo AL + nome + lema).
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setGravity(Gravity.CENTER_VERTICAL)
+        }
+        brand.addView(ImageView(this).apply {
+            setImageResource(com.armsx2.R.drawable.don_al_logo)
+        }, LinearLayout.LayoutParams((34 * dp).toInt(), (34 * dp).toInt()))
+        brand.addView(TextView(this).apply {
+            text = "ANDROID LEGACY PROJECT\nO passado merece um futuro."
+            textSize = 11f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#AD8AFF"))
+            setPadding((10 * dp).toInt(), 0, 0, 0)
+        })
+        panel.addView(brand, gap(10))
 
         setContentView(frame)
         refresh()
@@ -271,7 +289,7 @@ class DonLauncherActivity : Activity() {
         textSize = 12f
         letterSpacing = 0.12f
         setTypeface(typeface, Typeface.BOLD)
-        setTextColor(Color.parseColor("#FFD54F"))
+        setTextColor(Color.parseColor("#64E4DC"))
     }
 
     private fun refresh() {

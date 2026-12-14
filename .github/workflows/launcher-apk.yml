@@ -56,8 +56,8 @@ jobs:
           ./gradlew :app:assembleGithubRelease --stacktrace \
             -Parmsx2.applicationId=org.androidlegacy.don.ps2 \
             "-Parmsx2.appLabel=Battle Stadium D.O.N" \
-            -Parmsx2.versionName=0.5.0-don \
-            -Parmsx2.versionCode=5
+            -Parmsx2.versionName=0.6.0-don \
+            -Parmsx2.versionCode=6
 
       - name: Renomear APK
         run: |

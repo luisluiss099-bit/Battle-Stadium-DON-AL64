@@ -17,6 +17,8 @@ O ícone **Battle Stadium D.O.N** abre a tela inicial do jogo (arte própria), n
 
 A BIOS **não** vem embutida: é software da Sony e não pode ser distribuída no APK. Cada pessoa usa o dump do próprio console.
 
+**Marca Android Legacy:** o logo hexagonal AL e as cores da marca (ciano `#64E4DC`, roxo `#AD8AFF`, azul-marinho `#14212C`, âmbar `#F5C45F`) vêm do site `android-legacy-site` do autor. Eles aparecem no fundo da tela inicial, no selo do ícone, nos painéis de opções e na assinatura "Android Legacy Project".
+
 A arte (ícone e fundo) é original, feita por `tools/make_art.py`: arena, explosão de energia e o título em texto. Não usa a capa, o logotipo nem os personagens do jogo, que são protegidos. As skins de botões vêm de `tools/make_skins.py`.
 
 ## Arquivos

@@ -2,7 +2,8 @@
 """Arte original da launcher DON: ícone (camadas adaptativas) e fundo da tela inicial.
 
 Inspirada no clima do jogo (arena de luta, explosão de energia, linhas de velocidade de mangá),
-sem capa, logotipo ou personagens. Saída em launcher/overlay/res/drawable-nodpi/.
+sem capa, logotipo ou personagens do jogo.
+Inclui a marca Android Legacy (logo AL e cores do site do autor). Saída em launcher/overlay/res/drawable-nodpi/.
 """
 import math
 import pathlib
@@ -135,6 +136,77 @@ def arena(c, w, h, horizon):
     c.stroke()
 
 
+# ---- Android Legacy (marca do autor; logo "AL" do site android-legacy-site) ----
+AL_CYAN = (0x64 / 255, 0xE4 / 255, 0xDC / 255)
+AL_PURPLE = (0xAD / 255, 0x8A / 255, 0xFF / 255)
+AL_PANEL = (0x14 / 255, 0x21 / 255, 0x2C / 255)
+
+
+def al_logo(c, x, y, size):
+    """Desenha o hexágono AL (viewBox 60x60 do site) em (x, y) com lado [size]."""
+    c.save()
+    c.translate(x, y)
+    c.scale(size / 60.0, size / 60.0)
+    hexp = [(30, 2), (55, 16), (55, 44), (30, 58), (5, 44), (5, 16)]
+    c.new_path()
+    for i, (px, py) in enumerate(hexp):
+        (c.move_to if i == 0 else c.line_to)(px, py)
+    c.close_path()
+    c.set_source_rgb(*AL_PANEL)
+    c.fill_preserve()
+    g = cairo.LinearGradient(0, 0, 60, 60)
+    g.add_color_stop_rgb(0, *AL_CYAN)
+    g.add_color_stop_rgb(1, *AL_PURPLE)
+    c.set_source(g)
+    c.set_line_width(2.4)
+    c.stroke()
+    # "A": M14 42 25 17h6l10 25h-7l-2-6H22l-3 6z  (furo: M24 30h6l-3-8z)
+    c.new_path()
+    for i, (px, py) in enumerate([(14, 42), (25, 17), (31, 17), (41, 42), (34, 42), (32, 36), (22, 36), (19, 42)]):
+        (c.move_to if i == 0 else c.line_to)(px, py)
+    c.close_path()
+    c.move_to(24, 30); c.line_to(30, 30); c.line_to(27, 22); c.close_path()
+    c.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+    c.set_source_rgb(*AL_CYAN)
+    c.fill()
+    # "L": M39 17h6v19h7v6H39z
+    c.new_path()
+    for i, (px, py) in enumerate([(39, 17), (45, 17), (45, 36), (52, 36), (52, 42), (39, 42)]):
+        (c.move_to if i == 0 else c.line_to)(px, py)
+    c.close_path()
+    c.set_source_rgb(*AL_PURPLE)
+    c.fill()
+    c.restore()
+
+
+def al_wordmark(c, x, y, size):
+    """Logo + "ANDROID LEGACY" em gradiente ciano→roxo, alinhado à esquerda em (x, y)."""
+    al_logo(c, x, y, size)
+    c.save()
+    c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    c.set_font_size(size * 0.42)
+    tx = x + size * 1.12
+    xb, yb, w, h, *_ = c.text_extents("ANDROID LEGACY")
+    ty = y + size / 2 - h / 2 - yb
+    g = cairo.LinearGradient(tx, 0, tx + w, 0)
+    g.add_color_stop_rgb(0, *AL_CYAN)
+    g.add_color_stop_rgb(1, *AL_PURPLE)
+    c.move_to(tx, ty)
+    c.text_path("ANDROID LEGACY")
+    c.set_source_rgba(0, 0, 0, 0.6)
+    c.set_line_width(size * 0.05)
+    c.stroke_preserve()
+    c.set_source(g)
+    c.fill()
+    c.restore()
+
+
+def logo_png():
+    s = cairo.ImageSurface(cairo.FORMAT_ARGB32, 256, 256)
+    al_logo(cairo.Context(s), 8, 8, 240)
+    s.write_to_png(str(OUT / "don_al_logo.png"))
+
+
 def icon():
     S = 432  # 108dp a 4x
     # fundo
@@ -152,6 +224,7 @@ def icon():
     c = cairo.Context(s)
     energy(c, S / 2, S / 2 - 4, 138)
     title(c, "D.O.N", S / 2, S / 2 + 4, 66, outline=5)
+    al_logo(c, S / 2 - 24, S / 2 + 62, 48)  # selo Android Legacy, dentro da zona segura
     s.write_to_png(str(OUT / "don_icon_fg.png"))
 
 
@@ -183,6 +256,7 @@ def splash():
     c.set_source(g)
     c.rectangle(W * 0.55, 0, W * 0.45, H)
     c.fill()
+    al_wordmark(c, 48, 40, 92)
     s.write_to_png(str(OUT / "don_splash.png"))
 
 
@@ -190,4 +264,5 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     icon()
     splash()
+    logo_png()
     print("ok:", *sorted(p.name for p in OUT.glob("don_*.png")))
