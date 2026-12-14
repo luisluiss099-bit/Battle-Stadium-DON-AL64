@@ -4,17 +4,18 @@ APK que roda a **cópia original** do jogo (ISO, BIN, CHD ou CSO) usando o ARMSX
 
 ## Como funciona
 
-1. O ícone **Battle Stadium D.O.N** abre a tela do jogo (não a do emulador).
-2. Na primeira vez, você escolhe a **ISO** e a **BIOS do seu PS2** nessa mesma tela.
-   - A ISO é conferida pelo `SYSTEM.CNF` (serial **SLPS_256.75**). Se for outro jogo ou um formato compactado, a tela pergunta antes de continuar.
-   - A BIOS é conferida (tamanho e tabela ROMDIR) e copiada para a pasta interna de BIOS do ARMSX2. Com BIOS e jogo no lugar, o ARMSX2 pula o próprio assistente de configuração.
-3. O jogo abre direto, e nas próximas vezes basta tocar no ícone.
-4. Segure o ícone → **Trocar ISO/BIOS** para escolher outros arquivos.
-5. **Botões na tela:** na tela do D.O.N, o botão "Botões na tela" alterna entre PlayStation (padrão), Xbox (A/B/X/Y) e Nintendo (B/A/Y/X). No jogo, também dá para trocar em Pausa → Configurações → Skins. As imagens são originais, geradas por `tools/make_skins.py`.
+O ícone **Battle Stadium D.O.N** abre a tela inicial do jogo (arte própria), não a do emulador:
 
-O aviso "You are using ARMSX2…" que aparece ao iniciar o jogo é mantido no build, a pedido dos desenvolvedores do ARMSX2. Cada jogador pode desligar em Pausa → Configurações → Overlay.
+- **JOGAR** inicia o jogo direto no ARMSX2, sem passar pelas telas dele.
+- **Arquivos do seu console:** na primeira vez, escolha a **ISO** e a **BIOS do seu PS2**.
+  - A ISO é conferida pelo `SYSTEM.CNF` (serial **SLPS_256.75**). Se for outro jogo ou um formato compactado, a tela pergunta antes de continuar.
+  - A BIOS é conferida (tamanho e tabela ROMDIR) e copiada para a pasta interna de BIOS do ARMSX2. Com BIOS e jogo no lugar, o ARMSX2 pula o próprio assistente.
+- **Gráficos e controles** (toque para alternar): renderizador (Vulkan/OpenGL/Automático), resolução (1x a 4x; padrão 2x), proporção (4:3, 16:9 esticado, tela cheia), pular quadros, mostrar FPS e botões na tela (PlayStation, Xbox, Nintendo). Os gráficos ficam nas configurações por jogo do ARMSX2 (`config.game.SLPS-25675`). Os botões ficam na skin ativa.
+- O aviso "You are using ARMSX2…" começa desligado nesta edição, com autorização dos desenvolvedores do ARMSX2. Dá para religar em Pausa → Configurações → Overlay.
 
 A BIOS **não** vem embutida: é software da Sony e não pode ser distribuída no APK. Cada pessoa usa o dump do próprio console.
+
+A arte (ícone e fundo) é original, feita por `tools/make_art.py`: arena, explosão de energia e o título em texto. Não usa a capa, o logotipo nem os personagens do jogo, que são protegidos. As skins de botões vêm de `tools/make_skins.py`.
 
 ## Arquivos
 
