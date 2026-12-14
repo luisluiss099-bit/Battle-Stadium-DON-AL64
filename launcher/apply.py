@@ -6,6 +6,7 @@ Uso: python3 launcher/apply.py <caminho-do-checkout-armsx2>
 - copia launcher/overlay/ para platforms/android/app/src/main/
 - torna DonLauncherActivity a Activity do ícone (tira LAUNCHER da BootSplashActivity)
 - desliga o atualizador automático do ARMSX2 (senão ele ofereceria o APK do emulador puro)
+- registra as skins de botões "Xbox" e "Nintendo" (overlay/assets/controller_skins)
 
 Cada troca precisa acontecer exatamente uma vez; se o ARMSX2 mudar, o script falha
 com uma mensagem clara em vez de gerar um APK quebrado.
@@ -89,6 +90,14 @@ def main() -> None:
         app / "build.gradle.kts",
         """            buildConfigField("boolean", "IN_APP_UPDATER", "true")""",
         """            buildConfigField("boolean", "IN_APP_UPDATER", "false")""",
+    )
+    # 4. estilos de botões da launcher (Xbox / Nintendo) como skins embutidas do ARMSX2
+    replace_once(
+        main_dir / "java/com/armsx2/ControllerSkinStore.kt",
+        """        BuiltinSkin("builtin:nethersx2_old", "NetherSX2 Old", "controller_skins/nethersx2_old"),""",
+        """        BuiltinSkin("builtin:nethersx2_old", "NetherSX2 Old", "controller_skins/nethersx2_old"),
+        BuiltinSkin("builtin:don_xbox", "Estilo Xbox (A/B/X/Y)", "controller_skins/don_xbox"),
+        BuiltinSkin("builtin:don_nintendo", "Estilo Nintendo (B/A/Y/X)", "controller_skins/don_nintendo"),""",
     )
     print("apply.py: launcher DON aplicada")
 

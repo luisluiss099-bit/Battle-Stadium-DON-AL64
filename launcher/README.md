@@ -10,6 +10,9 @@ APK que roda a **cópia original** do jogo (ISO, BIN, CHD ou CSO) usando o ARMSX
    - A BIOS é conferida (tamanho e tabela ROMDIR) e copiada para a pasta interna de BIOS do ARMSX2. Com BIOS e jogo no lugar, o ARMSX2 pula o próprio assistente de configuração.
 3. O jogo abre direto, e nas próximas vezes basta tocar no ícone.
 4. Segure o ícone → **Trocar ISO/BIOS** para escolher outros arquivos.
+5. **Botões na tela:** na tela do D.O.N, o botão "Botões na tela" alterna entre PlayStation (padrão), Xbox (A/B/X/Y) e Nintendo (B/A/Y/X). No jogo, também dá para trocar em Pausa → Configurações → Skins. As imagens são originais, geradas por `tools/make_skins.py`.
+
+O aviso "You are using ARMSX2…" que aparece ao iniciar o jogo é mantido no build, a pedido dos desenvolvedores do ARMSX2. Cada jogador pode desligar em Pausa → Configurações → Overlay.
 
 A BIOS **não** vem embutida: é software da Sony e não pode ser distribuída no APK. Cada pessoa usa o dump do próprio console.
 

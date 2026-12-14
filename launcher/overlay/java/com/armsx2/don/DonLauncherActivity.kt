@@ -50,6 +50,26 @@ class DonLauncherActivity : Activity() {
         fun biosDir(context: Context): File =
             File(context.getExternalFilesDir(null) ?: context.dataDir, "bios")
 
+        /** Estilos de botões na tela: id da skin embutida do ARMSX2 (null = PlayStation padrão). */
+        val LAYOUTS = listOf(
+            "PlayStation" to null,
+            "Xbox" to "builtin:don_xbox",
+            "Nintendo" to "builtin:don_nintendo",
+        )
+
+        /** Mesmas preferências e chave que ControllerSkinStore usa ("ARMSX2" / "skin.active"). */
+        private fun armsx2Prefs(context: Context) = context.getSharedPreferences("ARMSX2", Context.MODE_PRIVATE)
+
+        fun currentLayout(context: Context): Int =
+            LAYOUTS.indexOfFirst { it.second == armsx2Prefs(context).getString("skin.active", null) }.coerceAtLeast(0)
+
+        fun setLayout(context: Context, index: Int) {
+            val skin = LAYOUTS[index].second
+            armsx2Prefs(context).edit().apply {
+                if (skin == null) remove("skin.active") else putString("skin.active", skin)
+            }.commit()
+        }
+
         fun installedBios(context: Context): File? =
             biosDir(context).listFiles()?.sortedBy { it.name.lowercase() }?.firstOrNull { BiosCheck.isPs2Bios(it) }
     }
@@ -58,6 +78,7 @@ class DonLauncherActivity : Activity() {
     private lateinit var isoButton: Button
     private lateinit var biosButton: Button
     private lateinit var playButton: Button
+    private lateinit var layoutButton: Button
     private lateinit var progress: ProgressBar
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -118,6 +139,13 @@ class DonLauncherActivity : Activity() {
         root.addView(isoButton, lp(22))
         biosButton = Button(this).apply { setOnClickListener { pick(REQ_PICK_BIOS) } }
         root.addView(biosButton, lp(10))
+        layoutButton = Button(this).apply {
+            setOnClickListener {
+                setLayout(this@DonLauncherActivity, (currentLayout(this@DonLauncherActivity) + 1) % LAYOUTS.size)
+                refresh()
+            }
+        }
+        root.addView(layoutButton, lp(10))
         playButton = Button(this).apply {
             text = "▶  Jogar"
             setOnClickListener { savedIso()?.let(::boot) }
@@ -150,6 +178,7 @@ class DonLauncherActivity : Activity() {
         isoButton.text = if (iso != null) "✓ Jogo: ${displayName(iso)}  (trocar)" else "1. Selecionar ISO do jogo"
         biosButton.text = if (bios != null) "✓ BIOS: ${bios.name}  (trocar)" else "2. Selecionar BIOS do seu PS2"
         playButton.isEnabled = iso != null && bios != null
+        layoutButton.text = "🎮 Botões na tela: ${LAYOUTS[currentLayout(this)].first}  (tocar para mudar)"
     }
 
     private fun setBusy(busy: Boolean, message: String) {
